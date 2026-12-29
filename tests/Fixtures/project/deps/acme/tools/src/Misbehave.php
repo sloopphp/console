@@ -27,12 +27,29 @@ final class Misbehave
         match ($how) {
             'warn'    => trigger_error('A warning', E_USER_WARNING),
             'memory'  => $this->fillMemory(),
-            'exit' => $this->exitAfterASilencedWarning(),
+            'time'    => $this->waitWith('hunter2'),
+            'exit'    => $this->exitAfterASilencedWarning(),
             'lines'   => $this->writeLines($out),
             default   => $out->line($project->basePath),
         };
 
-        return CommandResult::success(['how' => $how]);
+        return CommandResult::success($how === 'large' ? [$this->largeText()] : ['how' => $how]);
+    }
+
+    private function largeText(): string
+    {
+        // Enough for the document, but not for the copy that is written.
+        ini_set('memory_limit', '64M');
+
+        return str_repeat('x', 25 * 1024 * 1024);
+    }
+
+    private function waitWith(#[Argument('')] string $password): never
+    {
+        set_time_limit(1);
+        while (true) {
+            $password .= '';
+        }
     }
 
     private function fillMemory(): void

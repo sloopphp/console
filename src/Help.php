@@ -147,8 +147,7 @@ final readonly class Help
         return '--' . $option->name . match ($option->type) {
             ParameterType::Flag     => '',
             ParameterType::TextList => '=<string>...',
-            ParameterType::Integer  => '=<int>',
-            default                 => '=<string>',
+            default                 => $option->takesInteger() ? '=<int>' : '=<string>',
         };
     }
 
@@ -165,6 +164,9 @@ final readonly class Help
             $notes[] = 'one of ' . implode(', ', $parameter->choices());
         }
         $default = $parameter->default instanceof BackedEnum ? $parameter->default->value : $parameter->default;
+        if (\is_array($default)) {
+            $default = $default === [] ? null : implode(', ', array_filter($default, is_string(...)));
+        }
         if (\is_string($default) || \is_int($default)) {
             $notes[] = 'default: ' . ($default === '' ? '""' : $default);
         }

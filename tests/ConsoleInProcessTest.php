@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sloop\Console\Tests;
 
+use ArrayObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Sloop\Console\CommandResult;
@@ -19,6 +20,8 @@ final class ConsoleInProcessTest extends TestCase
 {
     private string $displayErrors;
 
+    private string $ignoreArguments;
+
     public static function setUpBeforeClass(): void
     {
         require_once __DIR__ . '/Fixtures/shutdown_functions.php';
@@ -26,7 +29,9 @@ final class ConsoleInProcessTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->displayErrors  = (string) \ini_get('display_errors');
+        $this->displayErrors   = (string) \ini_get('display_errors');
+        $this->ignoreArguments = (string) \ini_get('zend.exception_ignore_args');
+        ini_set('zend.exception_ignore_args', '0');
         Shutdown::$registered = [];
         Shutdown::$error      = null;
     }
@@ -34,6 +39,7 @@ final class ConsoleInProcessTest extends TestCase
     protected function tearDown(): void
     {
         ini_set('display_errors', $this->displayErrors);
+        ini_set('zend.exception_ignore_args', $this->ignoreArguments);
     }
 
     private function runQuietCommand(): ScriptedContainer
@@ -49,6 +55,24 @@ final class ConsoleInProcessTest extends TestCase
     {
         self::assertSame([Answer::class], $this->runQuietCommand()->asked);
         self::assertSame('stderr', \ini_get('display_errors'));
+        self::assertSame('1', \ini_get('zend.exception_ignore_args'));
+    }
+
+    public function testApplicationStartsWithErrorsOfPhpOnTheErrorOutput(): void
+    {
+        ini_set('display_errors', '1');
+        /**
+         * @var ArrayObject<int, string|false> $seen
+         */
+        $seen      = new ArrayObject();
+        $container = static function () use ($seen): ContainerInterface {
+            $seen[] = \ini_get('display_errors');
+
+            return new ScriptedContainer(new Answer(CommandResult::success()));
+        };
+        new Console('jib', '/app', $container, ['answer' => Answer::class])->run(['/app/jib', 'answer']);
+
+        self::assertSame(['stderr'], $seen->getArrayCopy());
     }
 
     public function testNothingHappensAtTheEndOfARunWithoutAFatalError(): void

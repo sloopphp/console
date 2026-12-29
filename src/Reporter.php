@@ -45,11 +45,18 @@ final class Reporter
     private readonly Output $errors;
 
     /**
-     * Whether the JSON document has been written.
+     * Whether the JSON document has been written, or failed to be.
      *
      * @var bool
      */
     private bool $answered = false;
+
+    /**
+     * Whether nobody reads the JSON document.
+     *
+     * @var bool
+     */
+    private bool $unread = false;
 
     /**
      * Create the reporter of a run.
@@ -78,9 +85,22 @@ final class Reporter
      */
     public function success(?array $data): void
     {
-        if ($this->flags->json) {
-            $this->answer(json_encode(['data' => $data], \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR));
-        }
+        $this->answer(['data' => $data], 0);
+    }
+
+    /**
+     * Report a success with data about the commands, whose descriptions and errors may not be UTF-8.
+     *
+     * @param  array<array-key, mixed> $data Data of the result
+     * @return void
+     * @throws JsonException           If the data cannot be encoded as JSON
+     * @throws RuntimeException        If PCRE fails on the document
+     * @throws TypeError               If the output has been closed
+     * @throws WriteException          If the output does not take the document
+     */
+    public function description(array $data): void
+    {
+        $this->answer(['data' => $data], \JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**
@@ -89,15 +109,22 @@ final class Reporter
      * @param  string                  $message Why it failed
      * @param  array<array-key, mixed> $errors  Details for JSON
      * @return void
-     * @throws JsonException           If the details cannot be encoded as JSON
+     * @throws JsonException           If the message cannot be encoded as JSON
      * @throws RuntimeException        If PCRE fails on the message
      * @throws TypeError               If the output or the error output has been closed
-     * @throws WriteException          If one of them does not take the report
+     * @throws WriteException          If the output does not take the document
      */
     public function failure(string $message, array $errors = []): void
     {
-        $this->answerError($message, $errors);
-        $this->errors->line(new Text($message, Style::Red));
+        try {
+            $this->answerError($message, $errors);
+            $this->say(new Text($message, Style::Red));
+        } catch (JsonException $exception) {
+            // The reason of the failure matters more than its details.
+            $this->answerError($message, []);
+            $this->say(new Text($message, Style::Red));
+            $this->say('The details of the error cannot be encoded as JSON: ' . $exception->getMessage());
+        }
     }
 
     /**
@@ -108,7 +135,7 @@ final class Reporter
      * @throws JsonException    If the details cannot be encoded as JSON
      * @throws RuntimeException If PCRE fails on a text
      * @throws TypeError        If the output or the error output has been closed
-     * @throws WriteException   If one of them does not take the report
+     * @throws WriteException   If the output does not take the document
      */
     public function exception(Throwable $exception): void
     {
@@ -116,9 +143,9 @@ final class Reporter
         $this->answerError($details[0]['message'] === '' ? $details[0]['class'] : $details[0]['message'], ['exception' => $details]);
 
         foreach ($details as $position => $detail) {
-            $this->errors->line($position === 0 ? '' : 'Caused by ', new Text($detail['class'] . ': ' . $detail['message'], Style::Red));
+            $this->say($position === 0 ? '' : 'Caused by ', new Text($detail['class'] . ': ' . $detail['message'], Style::Red));
             foreach ([$detail['file'], ...$detail['trace']] as $place) {
-                $this->errors->line('  ', $place);
+                $this->say('  ', $place);
             }
         }
     }
@@ -137,9 +164,7 @@ final class Reporter
      */
     public function fatal(string $message): void
     {
-        if (!$this->answered) {
-            $this->answerError($message, []);
-        }
+        $this->answerError($message, []);
     }
 
     /**
@@ -149,15 +174,67 @@ final class Reporter
      * @return void
      * @throws RuntimeException If PCRE fails on the line
      * @throws TypeError        If the error output has been closed
-     * @throws WriteException   If the error output does not take the line
      */
     public function note(string $line): void
     {
-        $this->errors->line($line);
+        $this->say($line);
     }
 
     /**
-     * Write the JSON document of an error, if JSON was asked for.
+     * Tell whether a run ended because nobody reads the output of the process any more.
+     *
+     * A command can write to pipes and files of its own, whose errors look the same.
+     *
+     * @param  Throwable $exception Exception that ended the run
+     * @return bool
+     */
+    public function isUnread(Throwable $exception): bool
+    {
+        if ($this->flags->json || !self::isBrokenPipe($exception)) {
+            return $this->unread;
+        }
+
+        try {
+            // If this works, the command has lost another pipe, and the empty line sets off its last output.
+            $this->output->line();
+
+            return false;
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * Whether an exception says that whoever read a stream, such as `head`, is gone.
+     *
+     * @param  Throwable $exception Exception to look at
+     * @return bool
+     */
+    private static function isBrokenPipe(Throwable $exception): bool
+    {
+        // The number of EPIPE.
+        return $exception instanceof WriteException && str_contains($exception->getMessage(), ' errno=32 ');
+    }
+
+    /**
+     * Write a line to the error output, or nothing if it does not take it: there is nobody to tell then.
+     *
+     * @param  string|Text      ...$parts Parts of the line
+     * @return void
+     * @throws RuntimeException If PCRE fails on a part
+     * @throws TypeError        If the error output has been closed
+     */
+    private function say(string|Text ...$parts): void
+    {
+        try {
+            $this->errors->line(...$parts);
+        } catch (WriteException) {
+            // The exit code and the JSON document do not depend on it.
+        }
+    }
+
+    /**
+     * Write the JSON document of an error.
      *
      * @param  string                  $message Why it failed
      * @param  array<array-key, mixed> $errors  Details, left out when empty
@@ -169,25 +246,37 @@ final class Reporter
      */
     private function answerError(string $message, array $errors): void
     {
-        if ($this->flags->json) {
-            $error = $errors === [] ? ['message' => $message] : ['message' => $message, 'errors' => $errors];
-            $this->answer(json_encode(['error' => $error], \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR));
-        }
+        $this->answer(['error' => $errors === [] ? ['message' => $message] : ['message' => $message, 'errors' => $errors]], \JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**
-     * Write the JSON document.
+     * Write the JSON document, if JSON was asked for and there is none yet.
      *
-     * @param  string           $json Document, with everything outside ASCII escaped
+     * @param  array<string, mixed> $document Document to write
+     * @param  int                  $flags    More flags for json_encode()
      * @return void
-     * @throws RuntimeException If PCRE fails on the document
-     * @throws TypeError        If the output has been closed
-     * @throws WriteException   If the output does not take the document
+     * @throws JsonException        If it cannot be encoded as JSON
+     * @throws RuntimeException     If PCRE fails on the document
+     * @throws TypeError            If the output has been closed
+     * @throws WriteException       If the output does not take the document
      */
-    private function answer(string $json): void
+    private function answer(array $document, int $flags): void
     {
-        $this->answered = true;
+        if (!$this->flags->json || $this->answered) {
+            return;
+        }
+
         // The one control character that json_encode() leaves as it is. Output would write it as \x7f, which is not JSON.
-        $this->output->line(str_replace("\x7f", '\u007f', $json));
+        $json = str_replace("\x7f", '\u007f', json_encode($document, $flags | \JSON_PRESERVE_ZERO_FRACTION | \JSON_THROW_ON_ERROR));
+        try {
+            $this->output->line($json);
+        } catch (WriteException $exception) {
+            $this->unread = self::isBrokenPipe($exception);
+
+            throw $exception;
+        } finally {
+            // Not before the line: if PHP runs out of memory there, fatal() must still answer.
+            $this->answered = true;
+        }
     }
 }

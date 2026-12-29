@@ -20,8 +20,11 @@ use Sloop\Console\Tests\Fixtures\Explode;
 use Sloop\Console\Tests\Fixtures\Fail;
 use Sloop\Console\Tests\Fixtures\Greet;
 use Sloop\Console\Tests\Fixtures\Move;
+use Sloop\Console\Tests\Fixtures\Pick;
 use Sloop\Console\Tests\Fixtures\Quiet;
 use Sloop\Console\Tests\Fixtures\ScriptedContainer;
+use Sloop\Terminal\Output;
+use Sloop\Terminal\WriteException;
 
 final class RunnerTest extends TestCase
 {
@@ -38,8 +41,12 @@ final class RunnerTest extends TestCase
 
     private string $installed;
 
+    private string $displayErrors;
+
     protected function setUp(): void
     {
+        $this->displayErrors = (string) \ini_get('display_errors');
+        ini_set('display_errors', '1');
         $this->installed = tempnam(sys_get_temp_dir(), 'console-');
         file_put_contents($this->installed, '{"packages":[]}');
     }
@@ -47,6 +54,7 @@ final class RunnerTest extends TestCase
     protected function tearDown(): void
     {
         unlink($this->installed);
+        ini_set('display_errors', $this->displayErrors);
     }
 
     /**
@@ -318,6 +326,7 @@ final class RunnerTest extends TestCase
         self::assertSame(0, $code);
         self::assertSame(['data' => $data], json_decode($output, true));
         self::assertSame(1, preg_match('/\A[\x20-\x7e]+\n\z/', $output));
+        self::assertSame('{"data":["<"]}' . "\n", $this->answer(CommandResult::success(['<']))[1]);
     }
 
     public function testFloatOfAFailureKeepsItsType(): void
@@ -403,6 +412,26 @@ final class RunnerTest extends TestCase
     public function testHelpShowsAnEmptyDefault(): void
     {
         self::assertStringContainsString('--prefix=<string>   Put before the names (default: "")' . "\n", $this->runLine(['copy', '--help'])[1]);
+    }
+
+    public function testHelpShowsTheDefaultOfAListAndTheTypeOfAnEnum(): void
+    {
+        $output = $this->runLine(['pick', '--help'], ['pick' => Pick::class])[1];
+
+        self::assertStringContainsString("\n--tag=<string>...  Tag (default: a, b)\n--level=<int>      Level (one of 1, 2; default: 1)\n", $output);
+    }
+
+    public function testCommandOfAnApplicationThatShowsErrorsStillWritesThemToTheErrorOutput(): void
+    {
+        [, $output, $errors] = $this->runLine(['pick'], ['pick' => Pick::class]);
+
+        self::assertSame('', $output);
+        self::assertStringStartsWith("RuntimeException: stderr\n", $errors);
+    }
+
+    public function testAnonymousClassIsShownWithoutItsFile(): void
+    {
+        self::assertStringContainsString(' class@anonymous->warn()' . "\n", $this->runLine(['pick'], ['pick' => Pick::class])[2]);
     }
 
     public function testHelpWithJsonDescribesTheParameters(): void
@@ -539,7 +568,7 @@ final class RunnerTest extends TestCase
         self::assertIsResource($errors);
 
         self::assertSame(1, $this->greetOn($refusing, $errors));
-        self::assertMatchesRegularExpression('/\A[^\n]+\n\z/', (string) stream_get_contents($errors, offset: 0));
+        self::assertStringStartsWith(WriteException::class . ': Could not write to the output', (string) stream_get_contents($errors, offset: 0));
         self::assertSame(1, $this->greetOn($refusing, $refusing));
     }
 
@@ -575,12 +604,161 @@ final class RunnerTest extends TestCase
     }
 
     /**
-     * @param resource $output
-     * @param resource $errors
+     * @param resource     $output
+     * @param resource     $errors
+     * @param list<string> $words
      */
-    private function greetOn(mixed $output, mixed $errors): int
+    private function greetOn(mixed $output, mixed $errors, array $words = ['greet', 'Ann']): int
     {
-        return new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), self::COMMANDS, $output, $errors, $this->installed)->run(['greet', 'Ann']);
+        return new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), self::COMMANDS, $output, $errors, $this->installed)->run($words);
+    }
+
+    /**
+     * @return resource
+     */
+    private static function pipeWithoutReader(): mixed
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('A socket of Windows reports another error than a pipe.');
+        }
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        self::assertIsArray($pair);
+        fclose($pair[1]);
+
+        return $pair[0];
+    }
+
+    public function testReaderOfTheJsonThatIsGoneIsNotReported(): void
+    {
+        $errors = fopen('php://memory', 'w+');
+        self::assertIsResource($errors);
+
+        self::assertSame(141, $this->greetOn(self::pipeWithoutReader(), $errors, ['quiet', '--json']));
+        self::assertSame(141, $this->greetOn(self::pipeWithoutReader(), $errors, ['nope', '--json']));
+        self::assertSame('', stream_get_contents($errors, offset: 0));
+    }
+
+    public function testJsonDoesNotDependOnTheErrorOutput(): void
+    {
+        $output = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+
+        self::assertSame(2, $this->greetOn($output, self::pipeWithoutReader(), ['nope', '--json']));
+        self::assertSame('{"error":{"message":"There is no command \\"nope\\"."}}' . "\n", stream_get_contents($output, offset: 0));
+
+        $output = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+        self::assertSame(1, $this->greetOn($output, self::pipeWithoutReader(), ['greet', 'Ann', '--json']));
+        self::assertStringStartsWith('{"error":{"message":"Could not write to the output', (string) stream_get_contents($output, offset: 0));
+
+        $output = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+        self::assertSame(1, $this->greetOn($output, self::pipeWithoutReader(), ['greet', '--help', '--json']));
+        self::assertStringStartsWith('{"error":', (string) stream_get_contents($output, offset: 0));
+    }
+
+    public function testPipeOfTheCommandIsNotTheOutputOfTheProcess(): void
+    {
+        $pipe      = self::pipeWithoutReader();
+        $container = static function () use ($pipe): never {
+            new Output($pipe)->line('x');
+
+            throw new LogicException('The pipe must not take the line.');
+        };
+
+        [$code, $output, $errors] = $this->runLine(['answer', '--json'], ['answer' => Answer::class], $container);
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"Could not write to the output', $output);
+        self::assertStringStartsWith(WriteException::class . ': ', $errors);
+
+        [$code, $output, $errors] = $this->runLine(['answer'], ['answer' => Answer::class], $container);
+        self::assertSame([1, "\n"], [$code, $output]);
+        self::assertStringStartsWith(WriteException::class . ': ', $errors);
+    }
+
+    public function testJsonThatCannotBeWrittenIsNotFollowedByAnother(): void
+    {
+        $refusing = fopen('php://memory', 'r');
+        $errors   = fopen('php://memory', 'w+');
+        self::assertIsResource($refusing);
+        self::assertIsResource($errors);
+
+        self::assertSame(1, $this->greetOn($refusing, $errors, ['quiet', '--json']));
+        $written = (string) stream_get_contents($errors, offset: 0);
+        self::assertStringStartsWith(WriteException::class . ': ', $written);
+        self::assertSame(1, substr_count($written, 'Could not write to the output'));
+    }
+
+    public function testErrorWhoseJsonCannotBeWrittenIsAFailure(): void
+    {
+        $refusing = fopen('php://memory', 'r');
+        $errors   = fopen('php://memory', 'w+');
+        self::assertIsResource($refusing);
+        self::assertIsResource($errors);
+
+        self::assertSame(1, $this->greetOn($refusing, $errors, ['nope', '--json']));
+        self::assertStringStartsWith('Could not write to the output', (string) stream_get_contents($errors, offset: 0));
+    }
+
+    public function testErrorOutputThatTheApplicationClosedDoesNotStopTheReport(): void
+    {
+        $output = fopen('php://memory', 'w+');
+        $errors = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+        self::assertIsResource($errors);
+        $container = static function () use ($errors): ContainerInterface {
+            fclose($errors);
+
+            return new ScriptedContainer(new Answer(CommandResult::error('No.')));
+        };
+
+        self::assertSame(1, new Runner('jib', new Project('/app'), $container, ['answer' => Answer::class], $output, $errors, $this->installed)->run(['answer', '--json']));
+        self::assertSame('{"error":{"message":"No."}}' . "\n", stream_get_contents($output, offset: 0));
+    }
+
+    public function testDetailsThatJsonCannotHoldDoNotHideTheMessage(): void
+    {
+        self::assertSame(
+            [1, '{"error":{"message":"Out of range."}}' . "\n", "Out of range.\nThe details of the error cannot be encoded as JSON: Inf and NaN cannot be JSON encoded\n"],
+            $this->answer(CommandResult::error('Out of range.', ['ratio' => INF])),
+        );
+    }
+
+    public function testListIsNotStoppedByTextThatIsNotUtf8(): void
+    {
+        [$code, $output] = $this->runLine(['--json'], ["x\xE9" => Quiet::class, 'quiet' => Quiet::class]);
+
+        self::assertSame(0, $code);
+        self::assertStringStartsWith('{"data":{"commands":[{"name":"quiet","description":"Say nothing"}],"broken":[{"name":"x\ufffd",', $output);
+    }
+
+    public function testValueOfAnOptionDoesNotDecideHowAnErrorIsReported(): void
+    {
+        self::assertStringStartsWith('{"error":', $this->runLine(['greet', '--greeting', '--', '--json', '--nope'])[1]);
+        self::assertSame('', $this->runLine(['greet', '--greeting', '--json', '--nope'])[1]);
+        self::assertSame(2, $this->runLine(['greet', '--greeting', '--help', '--nope'])[0]);
+        self::assertStringStartsWith('{"error":', $this->runLine(['greet', '--loud', '--json', '--nope'])[1]);
+        self::assertStringStartsWith('{"error":', $this->runLine(['greet', '--greeting=x', '--json', '--nope'])[1]);
+        self::assertStringStartsWith('{"error":', $this->runLine(['greet', '--greeting', 'x', '--json', '--nope'])[1]);
+    }
+
+    public function testFatalErrorIsKnownAlthoughAnotherErrorFollowed(): void
+    {
+        $output = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+        /**
+         * @var ArrayObject<string, Runner> $made
+         */
+        $made           = new ArrayObject();
+        $container      = static function () use ($made): never {
+            self::assertTrue($made['runner']?->fatal(['type' => E_WARNING, 'message' => 'Of the application']));
+
+            throw new LogicException();
+        };
+        $made['runner'] = new Runner('jib', new Project('/app'), $container, ['answer' => Answer::class], $output, $output, $this->installed);
+        $made['runner']->run(['answer', '--json']);
+
+        self::assertStringStartsWith('{"error":{"message":"A fatal error of PHP ended the command."}}' . "\n", (string) stream_get_contents($output, offset: 0));
     }
 
     public function testFatalErrorIsAnsweredOnceWithJson(): void
@@ -591,6 +769,7 @@ final class RunnerTest extends TestCase
         self::assertIsResource($errors);
         $runner = new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), self::COMMANDS, $output, $errors, $this->installed);
 
+        self::assertFalse($runner->fatal(null));
         self::assertTrue($runner->fatal(['type' => E_ERROR, 'message' => 'Too early to know about JSON']));
         self::assertSame('', stream_get_contents($output, offset: 0));
 

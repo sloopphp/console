@@ -142,6 +142,8 @@ They are there as soon as the package is installed. A name that is registered tw
 | 2 | The command line is wrong. Nothing has run |
 | 141 | Whoever read the output is gone, such as `head` (not on Windows) |
 
+An exception in a shutdown function of the application ends with 255, the exit code of PHP.
+
 With `--json`, the output has one JSON document and nothing else. What the command writes to its `Output` goes to the error output, and so do warnings of PHP.
 
 - Success: `{"data": …}`, with `null` if the command returned no data

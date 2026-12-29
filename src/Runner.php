@@ -11,8 +11,10 @@ use Psr\Container\ContainerInterface;
 use RuntimeException;
 use Sloop\Terminal\Output;
 use Sloop\Terminal\WriteException;
+use stdClass;
 use Throwable;
 use TypeError;
+use WeakReference;
 
 /**
  * Finds a command, runs it and turns how it ended into an exit code.
@@ -57,6 +59,13 @@ final class Runner
     private const int FATAL = \E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_COMPILE_ERROR | \E_USER_ERROR | \E_RECOVERABLE_ERROR;
 
     /**
+     * What run() holds until it ends, or null before the first run.
+     *
+     * @var WeakReference<stdClass>|null
+     */
+    private ?WeakReference $running = null;
+
+    /**
      * Reporter of the current run.
      *
      * @var Reporter
@@ -98,6 +107,9 @@ final class Runner
     {
         // Until the line is read for the command, an error can only be reported by what the line looks like.
         $this->reporter = new Reporter($this->output, $this->errors, GlobalFlags::guess($words));
+        // PHP lets go of it when this method ends, by exit() too, but not when a fatal error ends PHP.
+        $running       = new stdClass();
+        $this->running = WeakReference::create($running);
         try {
             return $this->reportingExceptions($words);
         } catch (Throwable $exception) {
@@ -108,18 +120,21 @@ final class Runner
     /**
      * Answer for an error that PHP does not let anybody catch.
      *
+     * The last error need not be that one: a function that ran at the end of PHP can have raised another.
+     *
      * @param  array{type: int, message: string, file?: string, line?: int}|null $error Last error of PHP, from error_get_last()
      * @return bool                                                              Whether it is such an error, so that the exit code must be FAILURE
      */
     public function fatal(?array $error): bool
     {
-        if ($error === null || ($error['type'] & self::FATAL) === 0) {
+        $isKnown = $error !== null && ($error['type'] & self::FATAL) !== 0;
+        if (!$isKnown && $this->running?->get() === null) {
             return false;
         }
 
         try {
-            // The first line only: a stack trace with values of arguments can follow.
-            $this->reporter->fatal(explode("\n", $error['message'])[0]);
+            // The first line only: a stack trace can follow.
+            $this->reporter->fatal($isKnown ? explode("\n", $error['message'])[0] : 'A fatal error of PHP ended the command.');
         } catch (Throwable) {
             // The output is gone. The exit code still tells that the command failed.
         }
@@ -135,14 +150,12 @@ final class Runner
      * @throws JsonException    If the report cannot be encoded as JSON
      * @throws RuntimeException If PCRE fails on a text
      * @throws TypeError        If the output or the error output has been closed
-     * @throws WriteException   If one of them does not take what is written
+     * @throws WriteException   If the output does not take the report
      */
     private function reportingExceptions(array $words): int
     {
         try {
             return $this->dispatch($words);
-        } catch (WriteException $exception) {
-            throw $exception;
         } catch (UsageException $exception) {
             $this->reporter->failure($exception->getMessage());
             $this->reporter->note('Run "' . $this->tool . '" to list the commands, or "' . $this->tool . ' <command> --help" to see how to use one.');
@@ -151,6 +164,9 @@ final class Runner
         } catch (DeclarationException $exception) {
             $this->reporter->failure($exception->getMessage());
         } catch (Throwable $exception) {
+            if ($this->reporter->isUnread($exception)) {
+                return self::BROKEN_PIPE;
+            }
             $this->reporter->exception($exception);
         }
 
@@ -222,7 +238,10 @@ final class Runner
         try {
             return LineParser::parse($command, $words);
         } catch (UsageException $exception) {
-            if (!GlobalFlags::guess($words)->help) {
+            $withValue      = array_filter($command->options(), static fn (Parameter $option): bool => $option->type !== ParameterType::Flag);
+            $flags          = GlobalFlags::guess($words, array_column($withValue, 'name'));
+            $this->reporter = new Reporter($this->output, $this->errors, $flags);
+            if (!$flags->help) {
                 throw new UsageException($exception->getMessage() . "\n" . $help->usage(), previous: $exception);
             }
         }
@@ -265,11 +284,13 @@ final class Runner
         // Only a command that takes something from the application pays for it, and breaks with it.
         $class  = $command->class;
         $object = $command->needsApplication ? $this->fromApplication($class) : new $class();
-        if (!$object instanceof $class || !\is_callable([$object, 'run'])) {
+        // The application may have changed it while it started.
+        ini_set('display_errors', 'stderr');
+        $result = $object instanceof $class && \is_callable([$object, 'run']) ? $object->run(...$arguments) : null;
+        // A command cannot return anything else: CommandSignature has checked the return type.
+        if (!$result instanceof CommandResult) {
             throw new LogicException('The container of the application returned ' . get_debug_type($object) . ' for ' . $class . '.');
         }
-        $result = $object->run(...$arguments);
-        \assert($result instanceof CommandResult);
 
         return $result;
     }
@@ -327,8 +348,8 @@ final class Runner
      */
     private function showHelp(Help $help): void
     {
-        $this->reporter->success($help->data());
         $help->write($this->reporter->lines);
+        $this->reporter->description($help->data());
     }
 
     /**
@@ -353,8 +374,8 @@ final class Runner
             }
         }
 
-        $this->reporter->success(['commands' => $commands, 'broken' => $broken]);
         $this->writeList($this->reporter->lines, $commands);
+        $this->reporter->description(['commands' => $commands, 'broken' => $broken]);
         foreach ($broken as $entry) {
             $this->reporter->note(($entry->name === null ? 'The commands' : 'The command "' . $entry->name . '"') . ' of ' . $entry->source . ' cannot run. ' . $entry->reason);
         }
@@ -391,15 +412,14 @@ final class Runner
      */
     private function afterFailedReport(Throwable $exception): int
     {
-        // EPIPE: whoever read the output, such as `head`, has all it wanted.
-        if (str_contains($exception->getMessage(), ' errno=32 ')) {
+        if ($this->reporter->isUnread($exception)) {
             return self::BROKEN_PIPE;
         }
 
         try {
             $this->reporter->note($exception->getMessage());
         } catch (Throwable) {
-            // The error output is gone too, so there is nobody to tell.
+            // The error output is closed too, so there is nobody to tell.
         }
 
         return self::FAILURE;

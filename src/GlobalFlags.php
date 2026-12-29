@@ -51,22 +51,29 @@ final readonly class GlobalFlags
     }
 
     /**
-     * Look for the options without knowing the command, to report an error the way that was asked for.
+     * Look for the options in a line that may be wrong, to report an error the way that was asked for.
      *
-     * The value of an option can look like one of them, so this is a guess.
+     * The value of an option can look like one of them, so this is a guess while the command is unknown.
      *
-     * @param  list<string> $words Words of the command line, without the name of the tool
+     * @param  list<string> $words     Words of the command line, without the name of the tool
+     * @param  list<string> $withValue Names of the options of the command that take the next word
      * @return self
      */
-    public static function guess(array $words): self
+    public static function guess(array $words, array $withValue = []): self
     {
-        $given = [];
+        $given   = [];
+        $isValue = false;
         foreach ($words as $word) {
+            if ($isValue) {
+                $isValue = false;
+                continue;
+            }
             if ($word === '--') {
                 break;
             }
             if (str_starts_with($word, '--')) {
                 $given[] = substr($word, 2);
+                $isValue = \in_array(substr($word, 2), $withValue, true);
             }
         }
 

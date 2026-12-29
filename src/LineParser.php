@@ -35,6 +35,15 @@ final class LineParser
     private array $values = [];
 
     /**
+     * Values of the options that can be repeated, under Parameter::label().
+     *
+     * Apart from the others, so that adding one does not copy those before it.
+     *
+     * @var array<string, list<mixed>>
+     */
+    private array $lists = [];
+
+    /**
      * Prepare to read the words.
      *
      * @param array<string, Parameter> $options Options of the command, by name
@@ -102,13 +111,14 @@ final class LineParser
         $flags = GlobalFlags::of($parser->global);
 
         $parser->assignArguments($command->arguments());
+        $values = [...$parser->values, ...$parser->lists];
         foreach ([...$command->arguments(), ...$command->options()] as $parameter) {
-            if ($parameter->required && !\array_key_exists($parameter->label(), $parser->values)) {
+            if ($parameter->required && !\array_key_exists($parameter->label(), $values)) {
                 throw new UsageException('The ' . $parameter->label() . ' is missing.');
             }
         }
 
-        return new ParsedLine($flags, $parser->values);
+        return new ParsedLine($flags, $values);
     }
 
     /**
@@ -207,8 +217,7 @@ final class LineParser
         $label = $option->label();
         $value = $option->read($text);
         if ($option->type === ParameterType::TextList) {
-            $before               = $this->values[$label] ?? [];
-            $this->values[$label] = [...(\is_array($before) ? $before : []), $value];
+            $this->lists[$label][] = $value;
 
             return;
         }

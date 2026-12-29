@@ -61,6 +61,16 @@ final readonly class Parameter
     }
 
     /**
+     * Whether the text on the command line must be an integer.
+     *
+     * @return bool
+     */
+    public function takesInteger(): bool
+    {
+        return $this->enum === null ? $this->type === ParameterType::Integer : \is_int($this->enum::cases()[0]->value);
+    }
+
+    /**
      * Turn a text from the command line into a value.
      *
      * @param  string                $text Text from the command line
@@ -70,12 +80,12 @@ final readonly class Parameter
     public function read(string $text): string|int|BackedEnum
     {
         if ($this->enum !== null) {
-            $value = \is_int($this->enum::cases()[0]->value) ? self::integer($text) : $text;
+            $value = $this->takesInteger() ? self::integer($text) : $text;
 
             return ($value === null ? null : $this->enum::tryFrom($value))
                 ?? throw new UsageException('The ' . $this->label() . ' must be one of ' . implode(', ', $this->choices()) . ', got "' . $text . '".');
         }
-        if ($this->type !== ParameterType::Integer) {
+        if (!$this->takesInteger()) {
             return $text;
         }
 

@@ -19,7 +19,7 @@ final class ConsoleTest extends TestCase
     private function runTool(array $words): array
     {
         $process = proc_open(
-            [PHP_BINARY, '-d', 'log_errors=0', __DIR__ . '/Fixtures/project/jib.php', ...$words],
+            [PHP_BINARY, '-d', 'log_errors=0', '-d', 'zend.exception_ignore_args=0', '-d', 'zend.exception_string_param_max_len=15', __DIR__ . '/Fixtures/project/jib.php', ...$words],
             [1 => ['file', $output = tempnam(sys_get_temp_dir(), 'console-'), 'w'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
             $pipes,
         );
@@ -82,6 +82,7 @@ final class ConsoleTest extends TestCase
         self::assertStringStartsWith($message, $answer);
         self::assertStringContainsString($message, $errors);
         self::assertStringEndsWith("shutdown of the application\n", $errors);
+        self::assertStringNotContainsString('hunter2', $errors);
 
         [$code, $output] = $this->runTool(explode(' ', $words));
         self::assertSame([1, ''], [$code, $output]);
@@ -93,7 +94,34 @@ final class ConsoleTest extends TestCase
     public static function fatalErrors(): iterable
     {
         yield 'class that PHP refuses to load' => ['acme:mismatch', 'Declaration of Acme\Mismatch::take(): void must be compatible with'];
+        yield 'time limit' => ['acme:misbehave time', 'Maximum execution time of 1 second exceeded'];
         yield 'memory limit' => ['acme:misbehave memory', 'Allowed memory size of 16777216 bytes exhausted'];
+    }
+
+    public function testJsonIsWrittenWithoutAnErrorOutput(): void
+    {
+        foreach ([['acme:nope', 2], ['acme:mismatch', 1], ['acme:misbehave nothing', 1]] as [$words, $expected]) {
+            $process = proc_open(
+                [PHP_BINARY, '-d', 'log_errors=0', __DIR__ . '/Fixtures/project/jib.php', ...explode(' ', $words), '--json'],
+                [1 => ['file', $output = tempnam(sys_get_temp_dir(), 'console-'), 'w'], 2 => ['file', __FILE__, 'r']],
+                $pipes,
+            );
+            self::assertIsResource($process);
+
+            self::assertSame($expected, proc_close($process), $words);
+            $document = json_decode((string) file_get_contents($output), true);
+            unlink($output);
+            self::assertIsArray($document, $words);
+            self::assertSame(['error'], array_keys($document));
+        }
+    }
+
+    public function testMemoryThatRunsOutWhileTheJsonIsWrittenIsAFailureWithAnAnswer(): void
+    {
+        [$code, $output] = $this->runTool(['acme:misbehave', 'large', '--json']);
+
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"Allowed memory size of ', $output);
     }
 
     public function testCommandThatExitsKeepsItsExitCode(): void
