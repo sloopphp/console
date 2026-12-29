@@ -1,0 +1,16 @@
+{
+    "packages": [
+        {
+            "name": "acme/tools",
+            "extra": {
+                "sloop": {
+                    "jib": {
+                        "acme:mismatch": "Acme\\Mismatch",
+                        "acme:misbehave": "Acme\\Misbehave",
+                        "acme:needs": "Acme\\NeedsApplication"
+                    }
+                }
+            }
+        }
+    ]
+}

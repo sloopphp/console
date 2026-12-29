@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sloop\Console\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Runs the tool in a process of its own, with the commands of a package that is not this one.
+ */
+final class ConsoleTest extends TestCase
+{
+    /**
+     * @param  list<string>               $words
+     * @return array{int, string, string}
+     */
+    private function runTool(array $words): array
+    {
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'log_errors=0', __DIR__ . '/Fixtures/project/jib.php', ...$words],
+            [1 => ['file', $output = tempnam(sys_get_temp_dir(), 'console-'), 'w'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        $code   = proc_close($process);
+        $result = [$code, (string) file_get_contents($output), (string) file_get_contents($errors)];
+        unlink($output);
+        unlink($errors);
+
+        return $result;
+    }
+
+    public function testCommandOfAnotherPackageRuns(): void
+    {
+        self::assertSame(
+            [0, __DIR__ . \DIRECTORY_SEPARATOR . 'Fixtures' . \DIRECTORY_SEPARATOR . 'project' . "\n", "shutdown of the application\n"],
+            $this->runTool(['acme:misbehave', 'nothing']),
+        );
+    }
+
+    public function testWarningOfPhpDoesNotEndUpInTheJson(): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:misbehave', 'warn', '--json']);
+
+        self::assertSame([0, '{"data":{"how":"warn"}}' . "\n"], [$code, $output]);
+        self::assertStringContainsString('Warning: A warning in ', $errors);
+    }
+
+    public function testBrokenApplicationOnlyStopsACommandThatNeedsIt(): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:needs', '--json']);
+
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"The application is broken.","errors":{"exception":[{"class":"RuntimeException",', $output);
+        self::assertStringStartsWith("RuntimeException: The application is broken.\n", $errors);
+        self::assertSame(0, $this->runTool(['acme:needs', '--help'])[0]);
+    }
+
+    public function testWrongLineHasItsOwnExitCode(): void
+    {
+        self::assertSame(2, $this->runTool(['acme:nope'])[0]);
+    }
+
+    /**
+     * @param non-empty-string $message
+     */
+    #[DataProvider('fatalErrors')]
+    public function testFatalErrorIsAFailureWithAnAnswer(string $words, string $message): void
+    {
+        [$code, $output, $errors] = $this->runTool([...explode(' ', $words), '--json']);
+
+        self::assertSame(1, $code);
+        $document = json_decode($output, true);
+        self::assertIsArray($document);
+        self::assertSame(['error'], array_keys($document));
+        self::assertIsArray($document['error']);
+        self::assertSame(['message'], array_keys($document['error']));
+        $answer = $document['error']['message'];
+        self::assertIsString($answer);
+        self::assertStringStartsWith($message, $answer);
+        self::assertStringContainsString($message, $errors);
+        self::assertStringEndsWith("shutdown of the application\n", $errors);
+
+        [$code, $output] = $this->runTool(explode(' ', $words));
+        self::assertSame([1, ''], [$code, $output]);
+    }
+
+    /**
+     * @return iterable<string, array{string, non-empty-string}>
+     */
+    public static function fatalErrors(): iterable
+    {
+        yield 'class that PHP refuses to load' => ['acme:mismatch', 'Declaration of Acme\Mismatch::take(): void must be compatible with'];
+        yield 'memory limit' => ['acme:misbehave memory', 'Allowed memory size of 16777216 bytes exhausted'];
+    }
+
+    public function testCommandThatExitsKeepsItsExitCode(): void
+    {
+        self::assertSame([7, ''], \array_slice($this->runTool(['acme:misbehave', 'exit', '--json']), 0, 2));
+    }
+
+    public function testReaderThatIsGoneEndsTheRunQuietly(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('Windows has no SIGPIPE, whose exit code this is.');
+        }
+        $process = proc_open(
+            [PHP_BINARY, __DIR__ . '/Fixtures/project/jib.php', 'acme:misbehave', 'lines'],
+            [1 => ['pipe', 'w'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        self::assertSame("line 0\n", fgets($pipes[1]));
+        fclose($pipes[1]);
+        $code = proc_close($process);
+
+        self::assertSame([141, "shutdown of the application\n"], [$code, file_get_contents($errors)]);
+        unlink($errors);
+    }
+}

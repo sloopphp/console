@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sloop\Console\Tests;
+
+use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
+use Sloop\Console\CommandResult;
+use Sloop\Console\Console;
+use Sloop\Console\Tests\Fixtures\Answer;
+use Sloop\Console\Tests\Fixtures\ScriptedContainer;
+use Sloop\Console\Tests\Fixtures\Shutdown;
+
+/**
+ * Covers what ConsoleTest covers in other processes, where Infection cannot put a mutant.
+ */
+final class ConsoleInProcessTest extends TestCase
+{
+    private string $displayErrors;
+
+    public static function setUpBeforeClass(): void
+    {
+        require_once __DIR__ . '/Fixtures/shutdown_functions.php';
+    }
+
+    protected function setUp(): void
+    {
+        $this->displayErrors  = (string) \ini_get('display_errors');
+        Shutdown::$registered = [];
+        Shutdown::$error      = null;
+    }
+
+    protected function tearDown(): void
+    {
+        ini_set('display_errors', $this->displayErrors);
+    }
+
+    private function runQuietCommand(): ScriptedContainer
+    {
+        $container = new ScriptedContainer(new Answer(CommandResult::success()));
+        $console   = new Console('jib', '/app', static fn (): ContainerInterface => $container, ['answer' => Answer::class]);
+        self::assertSame(0, $console->run(['/app/jib', 'answer']));
+
+        return $container;
+    }
+
+    public function testCommandRunsWithErrorsOfPhpOnTheErrorOutput(): void
+    {
+        self::assertSame([Answer::class], $this->runQuietCommand()->asked);
+        self::assertSame('stderr', \ini_get('display_errors'));
+    }
+
+    public function testNothingHappensAtTheEndOfARunWithoutAFatalError(): void
+    {
+        $this->runQuietCommand();
+        self::assertCount(1, Shutdown::$registered);
+
+        (Shutdown::$registered[0])();
+
+        self::assertCount(1, Shutdown::$registered);
+    }
+
+    public function testFatalErrorFreesMemoryAndSetsTheExitCodeLast(): void
+    {
+        $this->runQuietCommand();
+        Shutdown::$error = ['type' => E_ERROR, 'message' => 'Out of memory', 'file' => '', 'line' => 0];
+        $before          = memory_get_usage();
+
+        (Shutdown::$registered[0])();
+
+        self::assertLessThan($before - 200_000, memory_get_usage());
+        self::assertCount(2, Shutdown::$registered);
+    }
+}
