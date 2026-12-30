@@ -162,9 +162,9 @@ final class Reporter
     /**
      * Write the JSON document for an error that PHP does not let anybody catch, unless there is one already.
      *
-     * PHP has written the message to the error output itself.
+     * Nothing goes to the error output: PHP writes its message there itself.
      *
-     * @param  string           $message Message of PHP
+     * @param  string           $message What happened
      * @return void
      * @throws JsonException    If the message cannot be encoded as JSON
      * @throws RuntimeException If PCRE fails on the message
@@ -240,9 +240,9 @@ final class Reporter
     }
 
     /**
-     * Write what other code has printed to the error output.
+     * Write a text to the error output, such as what other code has printed, unless the application has closed it.
      *
-     * @param  string $printed Text that was printed
+     * @param  string $printed Text to write
      * @return void
      */
     public function move(string $printed): void

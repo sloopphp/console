@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace Sloop\Console\Tests\Fixtures;
 
+use Closure;
+use DomainException;
 use RuntimeException;
+use Sloop\Console\Argument;
 use Sloop\Console\Command;
 use Sloop\Console\CommandResult;
-use Sloop\Console\Option;
 
 #[Command('Fail when the command goes')]
 final class Unfinished
 {
+    private ?Closure $self = null;
+
     public function __destruct()
     {
         echo 'Cleaning up';
@@ -19,8 +23,15 @@ final class Unfinished
         throw new RuntimeException('It could not be finished.');
     }
 
-    public function run(#[Option('full', 'Run out of space')] bool $full = false): CommandResult
+    public function run(#[Argument('How it ends')] string $how = 'success'): CommandResult
     {
-        return $full ? CommandResult::error('The disk is full.') : CommandResult::success(['done' => true]);
+        // Only the garbage collector can destroy an object that refers to itself.
+        $this->self = fn (): ?Closure => $this->self;
+
+        return match ($how) {
+            'throw' => throw new DomainException('There is no disk.'),
+            'error' => CommandResult::error('The disk is full.'),
+            default => CommandResult::success(['done' => true]),
+        };
     }
 }

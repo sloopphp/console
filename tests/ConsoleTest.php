@@ -251,8 +251,25 @@ final class ConsoleTest extends TestCase
         self::assertSame([7, ''], \array_slice($this->runTool(['acme:misbehave', 'exit', '--json']), 0, 2));
     }
 
+    #[TestWith(['echo'])]
+    #[TestWith(['open'])]
+    public function testOutputThatDoesNotTakeWhatIsPrintedIsAFailureWithAReason(string $how): void
+    {
+        $process = proc_open(
+            [PHP_BINARY, __DIR__ . '/Fixtures/project/jib.php', 'acme:misbehave', $how],
+            [1 => ['file', __FILE__, 'r'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        $code = proc_close($process);
+
+        self::assertSame([1, "shutdown of the application\nCould not write to the output.\n"], [$code, file_get_contents($errors)]);
+        unlink($errors);
+    }
+
     #[TestWith(['lines'])]
     #[TestWith(['echo'])]
+    #[TestWith(['open'])]
     public function testReaderThatIsGoneEndsTheRunQuietly(string $how): void
     {
         if (PHP_OS_FAMILY === 'Windows') {

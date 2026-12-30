@@ -149,15 +149,16 @@ With `--json`, the output has one JSON document:
 - Success: `{"data": …}`, with `null` if the command returned no data
 - Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none or they cannot be encoded. An exception is in `errors.exception`, followed by those that caused it. The stack traces have no values of arguments
 
-What the command writes to its `Output` goes to the error output, and so do warnings of PHP. Text that is printed in another way, such as with `echo`, goes there too while `Console` prepares the command and after `run()` has returned: when the class of the command is loaded, the application starts, the data is encoded, or the command is destroyed. A success is reported after that, a failure before.
+What the command writes to its `Output` goes to the error output, and so do warnings of PHP. Text that is printed in another way, such as with `echo`, goes there too while `Console` prepares the command and after `run()` has ended: when the class of the command is loaded, the application starts, the data is encoded, or the command is destroyed. A success is reported after that. `CommandResult::error()` is reported before, so its reason is not lost if the command fails once more.
 
-What happens at any other time is up to the application and the command, and so is what does not pass the output buffers of PHP. Some examples:
+`Console` answers for the document and the exit code in its own steps only: while it prepares the command, reports the result, lets go of the command and decides on the exit code. The rest is up to the application and the command: `run()` itself, what runs at the end of PHP, objects that something else still holds, settings of PHP that they change, and what does not pass the output buffers of PHP. Some examples:
 
-- Text that `run()` prints with `echo`, or a class that is loaded there, or the destructor of the command if `run()` throws
+- Text that `run()` prints with `echo`, or a class that is loaded there
 - Text that is written to `STDOUT` itself, or printed after all output buffers have been closed
 - Text that the file of the tool makes PHP print whenever any class is loaded, those of `Console` included
 - `exit()`, which ends with its own code and without a document
-- Shutdown functions, and destructors of objects that something else still holds, such as the data or the container. They can print and change the exit code after the document. An exception or a fatal error at the very end of PHP makes it 255, the exit code of PHP
+- Shutdown functions, and destructors of objects that something else still holds, such as the data or the container. They can print and change the exit code after the document. An exception or a fatal error at the very end of PHP makes it 255, the exit code of PHP. That includes the destructor of a command that PHP has ended, because of a fatal error or because the output did not take what `run()` printed with `echo`
+- `ignore_user_abort`. If a command turns it on, PHP does not tell when the output does not take what is printed with `echo`, and the exit code can be 0
 
 PHP itself can write to the output in two cases:
 
