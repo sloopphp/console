@@ -43,9 +43,9 @@ final class ExceptionDetail
         $trace = [];
         foreach ($exception->getTrace() as $frame) {
             $place = isset($frame['file'], $frame['line']) ? $frame['file'] . ':' . $frame['line'] : '[internal function]';
-            // The name of an anonymous class goes on with a null byte and its file.
-            $owner   = isset($frame['class']) ? explode("\0", $frame['class'])[0] . ($frame['type'] ?? '::') : '';
-            $trace[] = $place . ' ' . $owner . $frame['function'] . '()';
+            $owner = isset($frame['class']) ? $frame['class'] . ($frame['type'] ?? '::') : '';
+            // The name of an anonymous class goes on with a null byte, its file and its line, also in the name of a closure in it.
+            $trace[] = $place . ' ' . preg_replace('/\0.*?:\d+\$[0-9a-f]+/s', '', $owner . $frame['function']) . '()';
         }
 
         return [

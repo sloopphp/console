@@ -24,6 +24,11 @@ final class Misbehave
 
     public function run(Output $out, Project $project, #[Argument('What to do')] string $how): CommandResult
     {
+        if ($how === 'fail') {
+            $out->line('Trying.');
+
+            return CommandResult::error('It did not work.', ['how' => $how]);
+        }
         match ($how) {
             'warn'    => trigger_error('A warning', E_USER_WARNING),
             'memory'  => $this->fillMemory(),

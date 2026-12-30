@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sloop\Console;
 
+use Closure;
 use JsonException;
 use RuntimeException;
 use Sloop\Terminal\Output;
@@ -116,14 +117,21 @@ final class Reporter
      */
     public function failure(string $message, array $errors = []): void
     {
+        $problem = null;
         try {
             $this->answerError($message, $errors);
-            $this->say(new Text($message, Style::Red));
-        } catch (JsonException $exception) {
-            // The reason of the failure matters more than its details.
+        } catch (Throwable $exception) {
+            if ($this->answered) {
+                throw $exception;
+            }
+            // The reason of the failure matters more than its details, whose jsonSerialize() can throw anything.
             $this->answerError($message, []);
-            $this->say(new Text($message, Style::Red));
-            $this->say('The details of the error cannot be encoded as JSON: ' . $exception->getMessage());
+            $problem = 'The details of the error cannot be encoded as JSON: ' . $exception->getMessage();
+        }
+
+        $this->say(new Text($message, Style::Red));
+        if ($problem !== null) {
+            $this->say($problem);
         }
     }
 
@@ -205,15 +213,69 @@ final class Reporter
     }
 
     /**
-     * Whether an exception says that whoever read a stream, such as `head`, is gone.
+     * Do something that must not print to the output of the process when that is for JSON.
+     *
+     * What it prints goes to the error output when it ends. PHP drops that and prints
+     * its own message to the output if memory runs out here.
+     *
+     * @param  Closure(): mixed $task What to do
+     * @return mixed            What it returned
+     * @throws Throwable        Whatever it throws
+     */
+    public function aside(Closure $task): mixed
+    {
+        if (!$this->flags->json) {
+            return $task();
+        }
+
+        $level = ob_get_level();
+        ob_start($this->divert(...));
+        try {
+            return $task();
+        } finally {
+            // The task can have closed the buffer, or left others open in it.
+            for ($open = ob_get_level() - $level; $open > 0; $open--) {
+                ob_end_flush();
+            }
+        }
+    }
+
+    /**
+     * Write what was printed to the error output, and leave nothing of it for the output.
+     *
+     * @param  string $printed Text that was printed
+     * @return string Always empty
+     */
+    private function divert(string $printed): string
+    {
+        $text = trim($printed, "\n");
+        if ($text !== '') {
+            try {
+                $this->say($text);
+            } catch (Throwable) {
+                // The application has closed the error output.
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Whether an exception, or one that caused it, says that whoever read a stream, such as `head`, is gone.
      *
      * @param  Throwable $exception Exception to look at
      * @return bool
      */
     private static function isBrokenPipe(Throwable $exception): bool
     {
-        // The number of EPIPE.
-        return $exception instanceof WriteException && str_contains($exception->getMessage(), ' errno=32 ');
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            // The number of EPIPE.
+            if ($cause instanceof WriteException && str_contains($cause->getMessage(), ' errno=32 ')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

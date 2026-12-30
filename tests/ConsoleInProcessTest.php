@@ -67,12 +67,15 @@ final class ConsoleInProcessTest extends TestCase
         $seen      = new ArrayObject();
         $container = static function () use ($seen): ContainerInterface {
             $seen[] = \ini_get('display_errors');
+            $seen[] = \ini_get('zend.exception_ignore_args');
+            ini_set('zend.exception_ignore_args', '0');
 
             return new ScriptedContainer(new Answer(CommandResult::success()));
         };
         new Console('jib', '/app', $container, ['answer' => Answer::class])->run(['/app/jib', 'answer']);
 
-        self::assertSame(['stderr'], $seen->getArrayCopy());
+        self::assertSame(['stderr', '1'], $seen->getArrayCopy());
+        self::assertSame('1', \ini_get('zend.exception_ignore_args'));
     }
 
     public function testNothingHappensAtTheEndOfARunWithoutAFatalError(): void

@@ -7,7 +7,11 @@
                     "jib": {
                         "acme:mismatch": "Acme\\Mismatch",
                         "acme:misbehave": "Acme\\Misbehave",
-                        "acme:needs": "Acme\\NeedsApplication"
+                        "acme:needs": "Acme\\NeedsApplication",
+                        "acme:chatter": "Acme\\NoisyStart"
+                    },
+                    "shipyard": {
+                        "acme:misbehave": "Acme\\Misbehave"
                     }
                 }
             }

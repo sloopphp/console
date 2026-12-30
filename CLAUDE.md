@@ -4,10 +4,10 @@ Runs commands of a command line tool. `Console` is the entry point; `Command`, `
 
 ## Rules
 
-- With `--json`, STDOUT has one JSON document and nothing else, whatever goes wrong. New output goes through `Reporter`.
+- With `--json`, STDOUT has one JSON document and nothing else, also when something goes wrong. The README lists what is up to the application and the command. New output goes through `Reporter`.
 - The command line is checked before the application is created, and a command without constructor parameters never creates it.
 - A broken command does not stop the others: read its class only when it runs or is listed.
-- Never print the values of the arguments of a stack trace. They can be secrets.
+- Never print the values of the arguments of a stack trace. They can be secrets. The README says when PHP can still do it.
 - No dependency on sloopphp/framework, so that the framework can require this package.
 - Exit codes are 0, 1, 2 and 141, as in the README. Scripts depend on them.
 

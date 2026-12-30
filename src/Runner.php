@@ -283,9 +283,10 @@ final class Runner
 
         // Only a command that takes something from the application pays for it, and breaks with it.
         $class  = $command->class;
-        $object = $command->needsApplication ? $this->fromApplication($class) : new $class();
-        // The application may have changed it while it started.
+        $object = $this->reporter->aside(fn (): mixed => $command->needsApplication ? $this->fromApplication($class) : new $class());
+        // The application may have changed them while it started.
         ini_set('display_errors', 'stderr');
+        ini_set('zend.exception_ignore_args', '1');
         $result = $object instanceof $class && \is_callable([$object, 'run']) ? $object->run(...$arguments) : null;
         // A command cannot return anything else: CommandSignature has checked the return type.
         if (!$result instanceof CommandResult) {

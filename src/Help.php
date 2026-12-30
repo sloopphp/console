@@ -165,7 +165,8 @@ final readonly class Help
         }
         $default = $parameter->default instanceof BackedEnum ? $parameter->default->value : $parameter->default;
         if (\is_array($default)) {
-            $default = $default === [] ? null : implode(', ', array_filter($default, is_string(...)));
+            $texts   = array_filter($default, is_string(...));
+            $default = $texts === [] ? null : implode(', ', $texts);
         }
         if (\is_string($default) || \is_int($default)) {
             $notes[] = 'default: ' . ($default === '' ? '""' : $default);

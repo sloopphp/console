@@ -16,10 +16,10 @@ final class ConsoleTest extends TestCase
      * @param  list<string>               $words
      * @return array{int, string, string}
      */
-    private function runTool(array $words): array
+    private function runTool(array $words, string $tool = 'jib'): array
     {
         $process = proc_open(
-            [PHP_BINARY, '-d', 'log_errors=0', '-d', 'zend.exception_ignore_args=0', '-d', 'zend.exception_string_param_max_len=15', __DIR__ . '/Fixtures/project/jib.php', ...$words],
+            [PHP_BINARY, '-d', 'log_errors=0', '-d', 'zend.exception_ignore_args=0', '-d', 'zend.exception_string_param_max_len=15', __DIR__ . '/Fixtures/project/' . $tool . '.php', ...$words],
             [1 => ['file', $output = tempnam(sys_get_temp_dir(), 'console-'), 'w'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
             $pipes,
         );
@@ -48,6 +48,21 @@ final class ConsoleTest extends TestCase
         self::assertStringContainsString('Warning: A warning in ', $errors);
     }
 
+    public function testWhatIsPrintedWhileTheCommandIsCreatedDoesNotEndUpInTheJson(): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:chatter', 'quietly', '--json']);
+        self::assertSame([0, '{"data":{"how":"quietly"}}' . "\n"], [$code, $output]);
+        self::assertStringStartsWith("Starting.\n\nWarning: A warning of the start in ", $errors);
+
+        [$code, $output, $errors] = $this->runTool(['acme:chatter', 'fatal', '--json']);
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"Declaration of Acme\\\\Mismatch::take(): void must be compatible with', $output);
+        self::assertSame(1, substr_count($output, "\n"));
+        self::assertStringContainsString("\nFatal error: Declaration of ", $errors);
+
+        self::assertStringStartsWith("Starting.\n\nWarning: A warning of the start in ", $this->runTool(['acme:chatter', 'quietly'])[1]);
+    }
+
     public function testBrokenApplicationOnlyStopsACommandThatNeedsIt(): void
     {
         [$code, $output, $errors] = $this->runTool(['acme:needs', '--json']);
@@ -60,7 +75,34 @@ final class ConsoleTest extends TestCase
 
     public function testWrongLineHasItsOwnExitCode(): void
     {
-        self::assertSame(2, $this->runTool(['acme:nope'])[0]);
+        [$code, $output, $errors] = $this->runTool(['acme:nope']);
+
+        self::assertSame([2, ''], [$code, $output]);
+        self::assertStringStartsWith("There is no command \"acme:nope\".\nRun \"jib\" to list the commands", $errors);
+    }
+
+    public function testFailureKeepsTheLinesOfTheCommandApartFromTheReason(): void
+    {
+        $shutdown = "shutdown of the application\n";
+
+        self::assertSame([1, "Trying.\n", "It did not work.\n" . $shutdown], $this->runTool(['acme:misbehave', 'fail']));
+        self::assertSame(
+            [1, '{"error":{"message":"It did not work.","errors":{"how":"fail"}}}' . "\n", "Trying.\nIt did not work.\n" . $shutdown],
+            $this->runTool(['acme:misbehave', 'fail', '--json']),
+        );
+    }
+
+    public function testToolListsTheCommandsThatPackagesGiveIt(): void
+    {
+        [$code, $output, $errors] = $this->runTool([], 'shipyard');
+
+        self::assertSame([0, "shutdown of the application\n"], [$code, $errors]);
+        self::assertStringStartsWith("Usage: shipyard <command> [arguments] [options]\n", $output);
+        self::assertStringContainsString("\nacme:misbehave  Do what a command should not do\n", $output);
+        self::assertSame(
+            [0, '{"data":{"commands":[{"name":"acme:misbehave","description":"Do what a command should not do"}],"broken":[]}}' . "\n"],
+            \array_slice($this->runTool(['--json'], 'shipyard'), 0, 2),
+        );
     }
 
     /**

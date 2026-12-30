@@ -13,18 +13,21 @@ final class Pick
 {
     /**
      * @param list<string|null> $tags
+     * @param list<int>         $sizes
      */
     public function run(
         #[Option('tag', 'Tag')]
         array $tags = ['a', 'b', null],
         #[Option('level', 'Level')]
         Level $level = Level::Low,
+        #[Option('size', 'Size')]
+        array $sizes = [1, 2],
     ): CommandResult {
-        // A method of an anonymous class, for the stack trace.
+        // A closure in a method of an anonymous class, for the stack trace.
         new class () {
             public function warn(): never
             {
-                throw new \RuntimeException((string) \ini_get('display_errors'));
+                (static fn (): never => throw new \RuntimeException((string) \ini_get('display_errors')))();
             }
         }->warn();
     }

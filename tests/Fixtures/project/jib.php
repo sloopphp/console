@@ -19,4 +19,4 @@ register_shutdown_function(static function (): void {
     fwrite(STDERR, "shutdown of the application\n");
 });
 
-exit(new Console('jib', __DIR__, static fn (): ContainerInterface => throw new RuntimeException('The application is broken.'))->run($argv ?? []));
+exit(new Console(basename($argv[0] ?? '', '.php'), __DIR__, static fn (): ContainerInterface => throw new RuntimeException('The application is broken.'))->run($argv ?? []));

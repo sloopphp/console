@@ -106,7 +106,7 @@ The type of a parameter of `run()` decides what the command line can give it:
 
 - A parameter is required unless it has a default value or can be `null`.
 - Only `Output` and `Project` need no attribute.
-- Write an option as `--name=value` or `--name value`, before or after the arguments. There are no short options.
+- Write an option as `--name=value` or `--name value`, before or after the arguments. The second form takes the next word whatever it looks like. There are no short options.
 - Everything after `--` is an argument, also when it starts with a hyphen.
 - An option that is given twice with different values is an error, unless it is an `array`.
 - Every command has `--help`, `--json`, `--color` and `--no-color`.
@@ -142,14 +142,18 @@ They are there as soon as the package is installed. A name that is registered tw
 | 2 | The command line is wrong. Nothing has run |
 | 141 | Whoever read the output is gone, such as `head` (not on Windows) |
 
-An exception in a shutdown function of the application ends with 255, the exit code of PHP.
+An exception or a fatal error in a shutdown function of the application ends with 255, the exit code of PHP. A shutdown function that calls `exit()` decides the exit code, also after an error. A line of a command, the list or the help that cannot be written is an exception too, also with `--json`, when they go to the error output.
 
-With `--json`, the output has one JSON document and nothing else. What the command writes to its `Output` goes to the error output, and so do warnings of PHP.
+With `--json`, the output has one JSON document. What the command writes to its `Output` goes to the error output, and so do warnings of PHP and what the application prints while it starts.
 
 - Success: `{"data": …}`, with `null` if the command returned no data
-- Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none. An exception is in `errors.exception`, followed by those that caused it. Stack traces have no values of arguments
+- Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none. An exception is in `errors.exception`, followed by those that caused it. The stack traces have no values of arguments
 
-What a command prints with `echo` or writes to `STDOUT` itself is not moved, and a command that calls `exit()` gives no document.
+Some things are up to the application and the command:
+
+- What a command prints with `echo` or writes to `STDOUT` itself is not moved.
+- A command that calls `exit()` gives no document.
+- `display_errors` and `zend.exception_ignore_args` are set for the run. If a command sets them itself, PHP can write its messages to the output, and the values of arguments in the stack trace of a fatal error. The same goes for a fatal error while the application starts, if the application has set them; its message only gets to the output if memory has run out.
 
 ## Development
 

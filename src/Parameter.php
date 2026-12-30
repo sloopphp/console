@@ -46,15 +46,15 @@ final readonly class Parameter
     }
 
     /**
-     * List the texts that an enum takes.
+     * List the values that an enum takes.
      *
-     * @return list<string> Empty for other types
+     * @return list<string|int> Empty for other types
      */
     public function choices(): array
     {
         $choices = [];
         foreach ($this->enum === null ? [] : $this->enum::cases() as $case) {
-            $choices[] = (string) $case->value;
+            $choices[] = $case->value;
         }
 
         return $choices;

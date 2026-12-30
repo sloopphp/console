@@ -6,6 +6,7 @@ namespace Sloop\Console\Tests;
 
 use ArrayObject;
 use Closure;
+use JsonSerializable;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -23,6 +24,7 @@ use Sloop\Console\Tests\Fixtures\Move;
 use Sloop\Console\Tests\Fixtures\Pick;
 use Sloop\Console\Tests\Fixtures\Quiet;
 use Sloop\Console\Tests\Fixtures\ScriptedContainer;
+use Sloop\Console\Tests\Fixtures\Wrap;
 use Sloop\Terminal\Output;
 use Sloop\Terminal\WriteException;
 
@@ -35,6 +37,7 @@ final class RunnerTest extends TestCase
         'explode' => Explode::class,
         'quiet'   => Quiet::class,
         'wait'    => Quiet::class,
+        'wrap'    => Wrap::class,
     ];
 
     private const string HINT = 'Run "jib" to list the commands, or "jib <command> --help" to see how to use one.' . "\n";
@@ -418,7 +421,7 @@ final class RunnerTest extends TestCase
     {
         $output = $this->runLine(['pick', '--help'], ['pick' => Pick::class])[1];
 
-        self::assertStringContainsString("\n--tag=<string>...  Tag (default: a, b)\n--level=<int>      Level (one of 1, 2; default: 1)\n", $output);
+        self::assertStringContainsString("\n--tag=<string>...   Tag (default: a, b)\n--level=<int>       Level (one of 1, 2; default: 1)\n--size=<string>...  Size\n", $output);
     }
 
     public function testCommandOfAnApplicationThatShowsErrorsStillWritesThemToTheErrorOutput(): void
@@ -431,7 +434,10 @@ final class RunnerTest extends TestCase
 
     public function testAnonymousClassIsShownWithoutItsFile(): void
     {
-        self::assertStringContainsString(' class@anonymous->warn()' . "\n", $this->runLine(['pick'], ['pick' => Pick::class])[2]);
+        $errors = $this->runLine(['pick'], ['pick' => Pick::class])[2];
+
+        self::assertStringContainsString(' class@anonymous->warn()' . "\n", $errors);
+        self::assertMatchesRegularExpression('/ class@anonymous::\{closure:class@anonymous::warn\(\):\d+\}\(\)\n/', $errors);
     }
 
     public function testHelpWithJsonDescribesTheParameters(): void
@@ -445,7 +451,7 @@ final class RunnerTest extends TestCase
             'description' => 'Greet somebody',
             'arguments'   => [
                 ['name' => 'name', 'description' => 'Who to greet', 'type' => 'string', 'required' => true],
-                ['name' => 'level', 'description' => 'How loud', 'type' => 'enum', 'required' => false, 'values' => ['1', '2'], 'default' => null],
+                ['name' => 'level', 'description' => 'How loud', 'type' => 'enum', 'required' => false, 'values' => [1, 2], 'default' => null],
             ],
             'options'     => [
                 ['name' => 'greeting', 'description' => 'What to say', 'type' => 'string', 'required' => false, 'default' => 'Hello'],
@@ -600,6 +606,7 @@ final class RunnerTest extends TestCase
         fclose($pair[1]);
 
         self::assertSame(141, $this->greetOn($pair[0], $errors));
+        self::assertSame(141, $this->greetOn(self::pipeWithoutReader(), $errors, ['wrap']));
         self::assertSame('', stream_get_contents($errors, offset: 0));
     }
 
@@ -700,6 +707,58 @@ final class RunnerTest extends TestCase
         self::assertStringStartsWith('Could not write to the output', (string) stream_get_contents($errors, offset: 0));
     }
 
+    /**
+     * @param Closure(): void $start
+     */
+    #[DataProvider('noisyStarts')]
+    public function testWhatTheApplicationPrintsWhileItStartsGoesToTheErrorOutput(Closure $start, string $moved): void
+    {
+        $level     = ob_get_level();
+        $container = static function () use ($start): ContainerInterface {
+            $start();
+
+            return new ScriptedContainer(new Answer(CommandResult::success()));
+        };
+
+        self::assertSame([0, '{"data":null}' . "\n", $moved], $this->runLine(['answer', '--json'], ['answer' => Answer::class], $container));
+        self::assertSame($level, ob_get_level());
+    }
+
+    /**
+     * @return iterable<string, array{Closure(): void, string}>
+     */
+    public static function noisyStarts(): iterable
+    {
+        yield 'text' => [static function (): void {
+            echo "\nOne\nTwo\n";
+        }, "One\nTwo\n"];
+        yield 'nothing but empty lines' => [static function (): void {
+            echo "\n";
+        }, ''];
+        yield 'buffers left open' => [static function (): void {
+            ob_start();
+            echo 'One';
+            ob_start();
+            echo 'Two';
+        }, "OneTwo\n"];
+        yield 'buffer closed' => [static function (): void {
+            echo 'One';
+            ob_end_flush();
+        }, "One\n"];
+    }
+
+    public function testWhatTheApplicationPrintsWhileItStartsStaysWithoutJson(): void
+    {
+        $container = static function (): ContainerInterface {
+            echo 'Starting';
+
+            return new ScriptedContainer(new Answer(CommandResult::success()));
+        };
+
+        $this->expectOutputString('Starting');
+        self::assertSame([0, '', ''], $this->runLine(['answer'], ['answer' => Answer::class], $container));
+    }
+
     public function testErrorOutputThatTheApplicationClosedDoesNotStopTheReport(): void
     {
         $output = fopen('php://memory', 'w+');
@@ -708,6 +767,7 @@ final class RunnerTest extends TestCase
         self::assertIsResource($errors);
         $container = static function () use ($errors): ContainerInterface {
             fclose($errors);
+            echo 'Nobody can read this.';
 
             return new ScriptedContainer(new Answer(CommandResult::error('No.')));
         };
@@ -721,6 +781,17 @@ final class RunnerTest extends TestCase
         self::assertSame(
             [1, '{"error":{"message":"Out of range."}}' . "\n", "Out of range.\nThe details of the error cannot be encoded as JSON: Inf and NaN cannot be JSON encoded\n"],
             $this->answer(CommandResult::error('Out of range.', ['ratio' => INF])),
+        );
+
+        $throwing = new class () implements JsonSerializable {
+            public function jsonSerialize(): never
+            {
+                throw new LogicException('No details.');
+            }
+        };
+        self::assertSame(
+            [1, '{"error":{"message":"Out of range."}}' . "\n", "Out of range.\nThe details of the error cannot be encoded as JSON: No details.\n"],
+            $this->answer(CommandResult::error('Out of range.', [$throwing])),
         );
     }
 
