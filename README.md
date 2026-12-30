@@ -137,9 +137,9 @@ They are there as soon as the package is installed. A name that is registered tw
 
 | Exit code | Meaning |
 |---|---|
-| 0 | `CommandResult::success()` |
+| 0 | `CommandResult::success()`, the list of the commands, or the help |
 | 1 | `CommandResult::error()`, an exception, a fatal error of PHP, or a command that is declared or registered wrongly |
-| 2 | The command line is wrong. Nothing has run |
+| 2 | The command line is wrong. Nothing has run. With `--help` after the name of a command, its help is shown instead |
 | 141 | Whoever read the output is gone, such as `head` (not on Windows) |
 
 A line of a command, the list or the help that cannot be written is an exception too, also with `--json`, when they go to the error output.
@@ -149,14 +149,19 @@ With `--json`, the output has one JSON document:
 - Success: `{"data": …}`, with `null` if the command returned no data
 - Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none or they cannot be encoded. An exception is in `errors.exception`, followed by those that caused it. The stack traces have no values of arguments
 
-What the command writes to its `Output` goes to the error output, and so do warnings of PHP and anything printed while the class of a command is loaded, the application starts or the data is encoded.
+What the command writes to its `Output` goes to the error output, and so do warnings of PHP. Text that is printed in another way, such as with `echo`, goes there too while `Console` prepares the command and after `run()` has returned: when the class of the command is loaded, the application starts, the data is encoded, or the command is destroyed. A success is reported after that, a failure before.
 
-`Console` can only answer for what happens under its control. The rest is up to the application and the command:
+What happens at any other time is up to the application and the command, and so is what does not pass the output buffers of PHP. Some examples:
 
-- What is printed with `echo` while `run()` runs is not moved, also by a class that is loaded there or by the destructor of the command. Neither is what anybody writes to `STDOUT` itself or prints after closing all output buffers, nor what the file of the tool makes PHP print whenever any class is loaded, those of `Console` included.
-- If memory runs out while a large text is moved, PHP writes that text to the output.
-- `exit()` ends with its own code and without a document.
-- Shutdown functions and destructors of the application can still print, and change the exit code. An exception or a fatal error there ends with 255, the exit code of PHP.
+- Text that `run()` prints with `echo`, or a class that is loaded there, or the destructor of the command if `run()` throws
+- Text that is written to `STDOUT` itself, or printed after all output buffers have been closed
+- Text that the file of the tool makes PHP print whenever any class is loaded, those of `Console` included
+- `exit()`, which ends with its own code and without a document
+- Shutdown functions, and destructors of objects that something else still holds, such as the data or the container. They can print and change the exit code after the document. An exception or a fatal error at the very end of PHP makes it 255, the exit code of PHP
+
+PHP itself can write to the output in two cases:
+
+- Memory runs out while a large text is moved to the error output. PHP writes that text to the output.
 - `Console` sets `display_errors` and `zend.exception_ignore_args`. If a command changes them, or the application does and a fatal error follows while it starts, PHP can write its message to the output and the values of arguments to the stack trace.
 
 ## Development

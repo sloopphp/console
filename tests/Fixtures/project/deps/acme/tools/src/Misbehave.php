@@ -35,6 +35,7 @@ final class Misbehave
             'time'    => $this->waitWith('hunter2'),
             'exit'    => $this->exitAfterASilencedWarning(),
             'lines'   => $this->writeLines($out),
+            'echo'    => $this->echoLines(),
             default   => $out->line($project->basePath),
         };
 
@@ -73,6 +74,13 @@ final class Misbehave
         error_reporting($level);
 
         exit(7);
+    }
+
+    private function echoLines(): void
+    {
+        for ($line = 0; $line < 100_000; $line++) {
+            echo 'line ' . $line . "\n";
+        }
     }
 
     private function writeLines(Output $out): void

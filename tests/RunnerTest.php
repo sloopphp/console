@@ -109,11 +109,39 @@ final class RunnerTest extends TestCase
 
     public function testCommandThatFailsWhenItGoesHasNotSucceeded(): void
     {
-        [$code, $output] = $this->runLine(['unfinished', '--json'], ['unfinished' => Unfinished::class]);
+        [$code, $output, $errors] = $this->runLine(['unfinished', '--json'], ['unfinished' => Unfinished::class]);
 
         self::assertSame(1, $code);
         self::assertStringStartsWith('{"error":{"message":"It could not be finished.",', $output);
         self::assertSame(1, substr_count($output, "\n"));
+        self::assertStringStartsWith("Cleaning up\nRuntimeException: It could not be finished.\n", $errors);
+    }
+
+    public function testReasonOfAFailureIsNotLostWhenTheCommandAlsoFailsWhenItGoes(): void
+    {
+        [$code, $output, $errors] = $this->runLine(['unfinished', '--full', '--json'], ['unfinished' => Unfinished::class]);
+
+        self::assertSame([1, '{"error":{"message":"The disk is full."}}' . "\n"], [$code, $output]);
+        self::assertStringStartsWith("The disk is full.\nCleaning up\nRuntimeException: It could not be finished.\n", $errors);
+
+        $this->expectOutputString('Cleaning up');
+        self::assertStringStartsWith("The disk is full.\nRuntimeException: ", $this->runLine(['unfinished', '--full'], ['unfinished' => Unfinished::class])[2]);
+    }
+
+    public function testBufferThatALoadedClassClosesDoesNotLetItsTextIntoTheJson(): void
+    {
+        $loader = static function (string $class): void {
+            if ($class === 'App\Closing') {
+                echo 'Loading';
+                ob_end_flush();
+            }
+        };
+        spl_autoload_register($loader);
+        try {
+            self::assertStringStartsWith("Loading\n", $this->runLine(['closing', '--', '--json'], ['closing' => 'App\Closing'])[2]);
+        } finally {
+            spl_autoload_unregister($loader);
+        }
     }
 
     public function testCommandWritesToTheOutputAndSucceeds(): void
@@ -435,6 +463,16 @@ final class RunnerTest extends TestCase
         self::assertStringContainsString("\n--tag=<string>...   Tag (default: a, b)\n--level=<int>       Level (one of 1, 2; default: 1)\n--size=<string>...  Size\n", $output);
     }
 
+    public function testHelpWithJsonIsNotStoppedByADefaultThatJsonCannotHold(): void
+    {
+        [$code, $output] = $this->runLine(['pick', '--help', '--json'], ['pick' => Pick::class]);
+        $document        = json_decode($output, true);
+
+        self::assertSame(0, $code);
+        self::assertSame(['a', null, 'b', 0], self::at($document, 'data', 'options', 0, 'default'));
+        self::assertSame([1, 2], self::at($document, 'data', 'options', 2, 'default'));
+    }
+
     public function testCommandOfAnApplicationThatShowsErrorsStillWritesThemToTheErrorOutput(): void
     {
         [, $output, $errors] = $this->runLine(['pick'], ['pick' => Pick::class]);
@@ -564,7 +602,7 @@ final class RunnerTest extends TestCase
         $seen           = new ArrayObject();
         $container      = static function () use ($seen, $output): ContainerInterface {
             self::assertInstanceOf(Runner::class, $seen['runner']);
-            self::assertTrue($seen['runner']->fatal(['type' => E_ERROR, 'message' => "Out of memory\nStack trace"]));
+            self::assertSame(1, $seen['runner']->fatal(['type' => E_ERROR, 'message' => "Out of memory\nStack trace"], 1));
             $seen['answer'] = stream_get_contents($output, offset: 0);
 
             return new ScriptedContainer(new Answer(CommandResult::success()));
@@ -882,7 +920,7 @@ final class RunnerTest extends TestCase
          */
         $made           = new ArrayObject();
         $container      = static function () use ($made): never {
-            self::assertTrue($made['runner']?->fatal(['type' => E_WARNING, 'message' => 'Of the application']));
+            self::assertSame(1, $made['runner']?->fatal(['type' => E_WARNING, 'message' => 'Of the application'], 0));
 
             throw new LogicException();
         };
@@ -890,6 +928,49 @@ final class RunnerTest extends TestCase
         $made['runner']->run(['answer', '--json']);
 
         self::assertStringStartsWith('{"error":{"message":"A fatal error of PHP ended the command."}}' . "\n", (string) stream_get_contents($output, offset: 0));
+    }
+
+    public function testTextThatTheOutputDoesNotTakeOnlyMeansThatTheReaderIsGoneIfItIs(): void
+    {
+        $full = fopen('php://memory', 'r');
+        self::assertIsResource($full);
+
+        self::assertSame([141, 1, 1], $this->codesAfterAFailedEcho(self::pipeWithoutReader()));
+        self::assertSame([1, 1, 1], $this->codesAfterAFailedEcho($full));
+        $output = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+        self::assertSame([1, 1, 1], $this->codesAfterAFailedEcho($output));
+    }
+
+    /**
+     * @param  resource       $output
+     * @return list<int|null>
+     */
+    private function codesAfterAFailedEcho(mixed $output): array
+    {
+        /**
+         * @var ArrayObject<string, Runner> $made
+         */
+        $made = new ArrayObject();
+        /**
+         * @var ArrayObject<int, int|null> $codes
+         */
+        $codes     = new ArrayObject();
+        $container = static function () use ($made, $codes): never {
+            $codes->exchangeArray([
+                $made['runner']?->fatal(null, 1),
+                $made['runner']?->fatal(null, 0),
+                $made['runner']?->fatal(['type' => E_ERROR, 'message' => 'Out of memory'], 1),
+            ]);
+
+            throw new LogicException();
+        };
+        $errors    = fopen('php://memory', 'w+');
+        self::assertIsResource($errors);
+        $made['runner'] = new Runner('jib', new Project('/app'), $container, ['answer' => Answer::class], $output, $errors, $this->installed);
+        $made['runner']->run(['answer']);
+
+        return array_values($codes->getArrayCopy());
     }
 
     public function testFatalErrorIsAnsweredOnceWithJson(): void
@@ -900,14 +981,14 @@ final class RunnerTest extends TestCase
         self::assertIsResource($errors);
         $runner = new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), self::COMMANDS, $output, $errors, $this->installed);
 
-        self::assertFalse($runner->fatal(null));
-        self::assertTrue($runner->fatal(['type' => E_ERROR, 'message' => 'Too early to know about JSON']));
+        self::assertNull($runner->fatal(null, 0));
+        self::assertSame(1, $runner->fatal(['type' => E_ERROR, 'message' => 'Too early to know about JSON'], 0));
         self::assertSame('', stream_get_contents($output, offset: 0));
 
         $runner->run(['quiet', '--json']);
-        self::assertTrue($runner->fatal(['type' => E_ERROR, 'message' => 'Too late']));
-        self::assertFalse($runner->fatal(['type' => E_USER_WARNING, 'message' => 'Not fatal']));
-        self::assertFalse($runner->fatal(null));
+        self::assertSame(1, $runner->fatal(['type' => E_ERROR, 'message' => 'Too late'], 0));
+        self::assertNull($runner->fatal(['type' => E_USER_WARNING, 'message' => 'Not fatal'], 0));
+        self::assertNull($runner->fatal(null, 1));
         self::assertSame('{"data":null}' . "\n", stream_get_contents($output, offset: 0));
         self::assertSame('', stream_get_contents($errors, offset: 0));
     }

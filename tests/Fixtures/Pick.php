@@ -12,12 +12,12 @@ use Sloop\Console\Option;
 final class Pick
 {
     /**
-     * @param list<string|null> $tags
-     * @param list<int>         $sizes
+     * @param list<string|float|null> $tags
+     * @param list<int>               $sizes
      */
     public function run(
         #[Option('tag', 'Tag')]
-        array $tags = ['a', 'b', null],
+        array $tags = ['a', null, 'b', INF],
         #[Option('level', 'Level')]
         Level $level = Level::Low,
         #[Option('size', 'Size')]

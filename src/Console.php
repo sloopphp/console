@@ -60,9 +60,10 @@ final readonly class Console
         $reserve = new ArrayObject([str_repeat("\0", self::RESERVE)]);
         register_shutdown_function(static function () use ($runner, $reserve): void {
             $reserve->exchangeArray([]);
-            if ($runner->fatal(error_get_last())) {
+            $code = $runner->fatal(error_get_last(), connection_aborted());
+            if ($code !== null) {
                 // From a second function, which runs after those the application has registered.
-                register_shutdown_function(static fn (): never => exit(Runner::FAILURE));
+                register_shutdown_function(static fn (): never => exit($code));
             }
         });
 

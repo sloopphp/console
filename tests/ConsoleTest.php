@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sloop\Console\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -250,13 +251,15 @@ final class ConsoleTest extends TestCase
         self::assertSame([7, ''], \array_slice($this->runTool(['acme:misbehave', 'exit', '--json']), 0, 2));
     }
 
-    public function testReaderThatIsGoneEndsTheRunQuietly(): void
+    #[TestWith(['lines'])]
+    #[TestWith(['echo'])]
+    public function testReaderThatIsGoneEndsTheRunQuietly(string $how): void
     {
         if (PHP_OS_FAMILY === 'Windows') {
             self::markTestSkipped('Windows has no SIGPIPE, whose exit code this is.');
         }
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/Fixtures/project/jib.php', 'acme:misbehave', 'lines'],
+            [PHP_BINARY, __DIR__ . '/Fixtures/project/jib.php', 'acme:misbehave', $how],
             [1 => ['pipe', 'w'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
             $pipes,
         );

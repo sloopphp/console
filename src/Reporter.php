@@ -91,6 +91,8 @@ final class Reporter
     /**
      * Report a success with data about the commands, whose descriptions and errors may not be UTF-8.
      *
+     * A default value that JSON cannot hold, such as an enum without values, is null or 0 in it.
+     *
      * @param  array<array-key, mixed> $data Data of the result
      * @return void
      * @throws JsonException           If the data cannot be encoded as JSON
@@ -100,7 +102,7 @@ final class Reporter
      */
     public function description(array $data): void
     {
-        $this->answer(['data' => $data], \JSON_INVALID_UTF8_SUBSTITUTE);
+        $this->answer(['data' => $data], \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_PARTIAL_OUTPUT_ON_ERROR);
     }
 
     /**
@@ -208,6 +210,22 @@ final class Reporter
             return false;
         } catch (Throwable) {
             return true;
+        }
+    }
+
+    /**
+     * Tell whether nobody reads the output of the process any more, after it has failed to take a text.
+     *
+     * @return bool
+     */
+    public function isGone(): bool
+    {
+        try {
+            $this->output->line();
+
+            return false;
+        } catch (Throwable $exception) {
+            return self::isBrokenPipe($exception);
         }
     }
 

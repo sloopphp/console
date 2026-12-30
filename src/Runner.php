@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sloop\Console;
 
+use ArrayObject;
 use Closure;
 use JsonException;
 use LogicException;
@@ -80,7 +81,7 @@ final class Runner
     private Reporter $reporter;
 
     /**
-     * Whether the line has been read for the command, so that the reporter is not a guess.
+     * Whether the line has been read for the command, as far as it can be, so that the reporter is no guess any more.
      *
      * @var bool
      */
@@ -122,7 +123,7 @@ final class Runner
         // Until the line is read for the command, an error can only be reported by what the line looks like.
         $this->reporter = new Reporter($this->output, $this->errors, GlobalFlags::guess($words));
         $this->isRead   = false;
-        // PHP lets go of it when this method ends, by exit() too, but not when a fatal error ends PHP.
+        // PHP lets go of it when this method ends, by exit() too, but not when a fatal error or a failed echo ends PHP.
         $running       = new stdClass();
         $this->running = WeakReference::create($running);
         try {
@@ -152,15 +153,20 @@ final class Runner
      * Answer for an error that PHP does not let anybody catch.
      *
      * The last error need not be that one: a function that ran at the end of PHP can have raised another.
+     * PHP also ends, without any error, when the output does not take what is printed with echo.
      *
-     * @param  array{type: int, message: string, file?: string, line?: int}|null $error Last error of PHP, from error_get_last()
-     * @return bool                                                              Whether it is such an error, so that the exit code must be FAILURE
+     * @param  array{type: int, message: string, file?: string, line?: int}|null $error   Last error of PHP, from error_get_last()
+     * @param  int                                                               $aborted 1 if the output has failed, from connection_aborted()
+     * @return int|null                                                          Exit code, or null if there is no such error
      */
-    public function fatal(?array $error): bool
+    public function fatal(?array $error, int $aborted): ?int
     {
         $isKnown = $error !== null && ($error['type'] & self::FATAL) !== 0;
         if (!$isKnown && $this->running?->get() === null) {
-            return false;
+            return null;
+        }
+        if (!$isKnown && $aborted === 1 && $this->reporter->isGone()) {
+            return self::BROKEN_PIPE;
         }
 
         try {
@@ -170,7 +176,7 @@ final class Runner
             // The output is gone. The exit code still tells that the command failed.
         }
 
-        return true;
+        return self::FAILURE;
     }
 
     /**
@@ -208,8 +214,8 @@ final class Runner
      * Find out what the command line asks for and do it.
      *
      * Only what run() of the command prints itself reaches the output with JSON.
-     * Loading the classes, starting the application and encoding the data run
-     * code of others, too.
+     * Loading the classes, starting the application, encoding the data and
+     * letting go of the command after run() has returned run code of others, too.
      *
      * @param  list<string>         $words Words of the command line, without the name of the tool
      * @return int                  Exit code
@@ -229,11 +235,11 @@ final class Runner
         if ($call === null) {
             return self::SUCCESS;
         }
-        $result = $call();
-        // The command goes before the document is written, for its destructor can fail.
+        $result  = $call();
+        $command = new ArrayObject([$call]);
         unset($call);
 
-        return $this->aside(fn (): int => $this->finish($result), $this->reporter->isJson());
+        return $this->aside(fn (): int => $this->finish($result, $command), $this->reporter->isJson());
     }
 
     /**
@@ -260,6 +266,8 @@ final class Runner
         try {
             return $task();
         } finally {
+            // If the line could not be read, the guess stands.
+            $this->isRead = true;
             // The task can have closed the buffer, or left others open in it.
             for ($open = ob_get_level() - $level; $open > 0; $open--) {
                 ob_end_flush();
@@ -273,13 +281,11 @@ final class Runner
      * A piece that comes before the line is read cannot wait for the answer.
      *
      * @param  string $printed Text that was printed
-     * @param  int    $phase   Flags of PHP that tell whether this is the last piece
      * @return string What may go to the output
      */
-    private function divert(string $printed, int $phase): string
+    private function divert(string $printed): string
     {
-        $isKnown = $this->isRead || ($phase & \PHP_OUTPUT_HANDLER_FINAL) !== 0;
-        if ($isKnown && !$this->reporter->isJson()) {
+        if ($this->isRead && !$this->reporter->isJson()) {
             return $printed;
         }
         $this->reporter->move($printed);
@@ -433,23 +439,30 @@ final class Runner
     }
 
     /**
-     * Report the result of a command.
+     * Report the result of a command and let go of the command.
      *
-     * @param  CommandResult    $result Result of the command
-     * @return int              Exit code
-     * @throws JsonException    If its data cannot be encoded as JSON
-     * @throws RuntimeException If PCRE fails on a text
-     * @throws TypeError        If the output or the error output has been closed
-     * @throws WriteException   If one of them does not take the report
+     * Its destructor can still fail. A success is only reported when it has not,
+     * but the reason of a failure must not get lost, so that is reported first.
+     *
+     * @param  CommandResult                              $result  Result of the command
+     * @param  ArrayObject<int, Closure(): CommandResult> $command What holds the command
+     * @return int                                        Exit code
+     * @throws JsonException                              If its data cannot be encoded as JSON
+     * @throws RuntimeException                           If PCRE fails on a text
+     * @throws Throwable                                  Whatever the destructor of the command throws
+     * @throws TypeError                                  If the output or the error output has been closed
+     * @throws WriteException                             If one of them does not take the report
      */
-    private function finish(CommandResult $result): int
+    private function finish(CommandResult $result, ArrayObject $command): int
     {
         if ($result->message === null) {
+            $command->exchangeArray([]);
             $this->reporter->success($result->data);
 
             return self::SUCCESS;
         }
         $this->reporter->failure($result->message, $result->data ?? []);
+        $command->exchangeArray([]);
 
         return self::FAILURE;
     }
