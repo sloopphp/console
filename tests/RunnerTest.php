@@ -25,6 +25,7 @@ use Sloop\Console\Tests\Fixtures\Move;
 use Sloop\Console\Tests\Fixtures\Pick;
 use Sloop\Console\Tests\Fixtures\Quiet;
 use Sloop\Console\Tests\Fixtures\ScriptedContainer;
+use Sloop\Console\Tests\Fixtures\Unfinished;
 use Sloop\Console\Tests\Fixtures\Wrap;
 use Sloop\Terminal\Output;
 use Sloop\Terminal\WriteException;
@@ -104,6 +105,15 @@ final class RunnerTest extends TestCase
         }
 
         return $document;
+    }
+
+    public function testCommandThatFailsWhenItGoesHasNotSucceeded(): void
+    {
+        [$code, $output] = $this->runLine(['unfinished', '--json'], ['unfinished' => Unfinished::class]);
+
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"It could not be finished.",', $output);
+        self::assertSame(1, substr_count($output, "\n"));
     }
 
     public function testCommandWritesToTheOutputAndSucceeds(): void
@@ -783,8 +793,30 @@ final class RunnerTest extends TestCase
 
     public function testWhatIsPrintedStaysIfTheFlagForJsonIsTheValueOfAnOption(): void
     {
-        $this->expectOutputString('Starting');
+        $this->expectOutputString(str_repeat('Starting', 10_000));
         self::assertSame([0, '', ''], $this->runLine(['chatty', '--to', '--json'], ['chatty' => Chatty::class]));
+    }
+
+    public function testOnlyALongTextIsMovedBeforeItIsKnownWhatTheFlagForJsonIs(): void
+    {
+        $long   = str_repeat('x', 70_000);
+        $loader = static function (string $class) use ($long): void {
+            echo match ($class) {
+                'App\Short' => 'Loading',
+                'App\Long'  => $long,
+                default     => '',
+            };
+        };
+        spl_autoload_register($loader);
+        try {
+            $this->expectOutputString('Loading');
+            [, $output, $errors] = $this->runLine(['short', '--', '--json'], ['short' => 'App\Short']);
+            self::assertSame('', $output);
+            self::assertStringStartsWith('The command "short" of the jib file cannot run.', $errors);
+            self::assertStringStartsWith($long . "\n", $this->runLine(['long', '--', '--json'], ['long' => 'App\Long'])[2]);
+        } finally {
+            spl_autoload_unregister($loader);
+        }
     }
 
     public function testErrorOutputThatTheApplicationClosedDoesNotStopTheReport(): void

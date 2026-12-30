@@ -8,6 +8,10 @@
                         "acme:mismatch": "Acme\\Mismatch",
                         "acme:misbehave": "Acme\\Misbehave",
                         "acme:needs": "Acme\\NeedsApplication",
+                        "acme:chatter": "Acme\\NoisyStart",
+                        "acme:twice": "Acme\\Misbehave"
+                    },
+                    "loudshop": {
                         "acme:chatter": "Acme\\NoisyStart"
                     },
                     "workshop": {

@@ -149,11 +149,12 @@ With `--json`, the output has one JSON document:
 - Success: `{"data": …}`, with `null` if the command returned no data
 - Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none or they cannot be encoded. An exception is in `errors.exception`, followed by those that caused it. The stack traces have no values of arguments
 
-What the command writes to its `Output` goes to the error output, and so do warnings of PHP and anything printed while classes are loaded, the application starts or the data is encoded.
+What the command writes to its `Output` goes to the error output, and so do warnings of PHP and anything printed while the class of a command is loaded, the application starts or the data is encoded.
 
 `Console` can only answer for what happens under its control. The rest is up to the application and the command:
 
-- What `run()` prints with `echo` is not moved, nor what anybody writes to `STDOUT` itself or prints after closing all output buffers.
+- What is printed with `echo` while `run()` runs is not moved, also by a class that is loaded there or by the destructor of the command. Neither is what anybody writes to `STDOUT` itself or prints after closing all output buffers, nor what the file of the tool makes PHP print whenever any class is loaded, those of `Console` included.
+- If memory runs out while a large text is moved, PHP writes that text to the output.
 - `exit()` ends with its own code and without a document.
 - Shutdown functions and destructors of the application can still print, and change the exit code. An exception or a fatal error there ends with 255, the exit code of PHP.
 - `Console` sets `display_errors` and `zend.exception_ignore_args`. If a command changes them, or the application does and a fatal error follows while it starts, PHP can write its message to the output and the values of arguments to the stack trace.

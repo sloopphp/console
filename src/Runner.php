@@ -80,6 +80,13 @@ final class Runner
     private Reporter $reporter;
 
     /**
+     * Whether the line has been read for the command, so that the reporter is not a guess.
+     *
+     * @var bool
+     */
+    private bool $isRead = false;
+
+    /**
      * Prepare a run.
      *
      * @param  string                  $tool      Name of the tool, such as jib
@@ -114,6 +121,7 @@ final class Runner
     {
         // Until the line is read for the command, an error can only be reported by what the line looks like.
         $this->reporter = new Reporter($this->output, $this->errors, GlobalFlags::guess($words));
+        $this->isRead   = false;
         // PHP lets go of it when this method ends, by exit() too, but not when a fatal error ends PHP.
         $running       = new stdClass();
         $this->running = WeakReference::create($running);
@@ -216,29 +224,34 @@ final class Runner
      */
     private function dispatch(array $words): int
     {
-        $call = $this->aside(fn (): ?Closure => $this->prepare($words));
+        // Until the line is read, --json can be the value of an option or the flag, so whatever has it gets the buffer.
+        $call = $this->aside(fn (): ?Closure => $this->prepare($words), \in_array('--json', $words, true));
         if ($call === null) {
             return self::SUCCESS;
         }
         $result = $call();
+        // The command goes before the document is written, for its destructor can fail.
+        unset($call);
 
-        return $this->aside(fn (): int => $this->finish($result));
+        return $this->aside(fn (): int => $this->finish($result), $this->reporter->isJson());
     }
 
     /**
-     * Do something during which nothing but the JSON document may get to the output, if that is for JSON.
+     * Do something during which nothing but the JSON document may get to the output, if that is for JSON in the end.
      *
-     * What is printed goes to the error output in pieces, a line each. PHP prints its
-     * own message to the output if memory runs out here.
+     * What is printed goes to the error output in pieces, which can end within a line
+     * or a character. If memory runs out here, PHP drops what has not been moved. If it
+     * runs out while a piece is moved, PHP writes that piece to the output.
      *
      * @template T
-     * @param  Closure(): T $task What to do
+     * @param  Closure(): T $task      What to do
+     * @param  bool         $mayBeJson Whether the output can be for JSON
      * @return T            What it returned
      * @throws Throwable    Whatever it throws
      */
-    private function aside(Closure $task): mixed
+    private function aside(Closure $task, bool $mayBeJson): mixed
     {
-        if (!$this->reporter->isJson()) {
+        if (!$mayBeJson) {
             return $task();
         }
 
@@ -255,14 +268,23 @@ final class Runner
     }
 
     /**
-     * Hand what was printed to the reporter of the time when it ends: --json can turn out to be the value of an option.
+     * Move what was printed to the error output, unless it is known that the output is not for JSON.
+     *
+     * A piece that comes before the line is read cannot wait for the answer.
      *
      * @param  string $printed Text that was printed
+     * @param  int    $phase   Flags of PHP that tell whether this is the last piece
      * @return string What may go to the output
      */
-    private function divert(string $printed): string
+    private function divert(string $printed, int $phase): string
     {
-        return $this->reporter->divert($printed);
+        $isKnown = $this->isRead || ($phase & \PHP_OUTPUT_HANDLER_FINAL) !== 0;
+        if ($isKnown && !$this->reporter->isJson()) {
+            return $printed;
+        }
+        $this->reporter->move($printed);
+
+        return '';
     }
 
     /**
@@ -303,6 +325,7 @@ final class Runner
             return null;
         }
         $this->reporter = new Reporter($this->output, $this->errors, $line->flags);
+        $this->isRead   = true;
         if ($line->flags->help) {
             $this->showHelp($help);
 

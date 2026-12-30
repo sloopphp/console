@@ -222,17 +222,13 @@ final class Reporter
     }
 
     /**
-     * Move what other code has printed to the error output if the output is for JSON.
+     * Write what other code has printed to the error output.
      *
      * @param  string $printed Text that was printed
-     * @return string What may go to the output
+     * @return void
      */
-    public function divert(string $printed): string
+    public function move(string $printed): void
     {
-        if (!$this->flags->json) {
-            return $printed;
-        }
-
         $text = trim($printed, "\n");
         if ($text !== '') {
             try {
@@ -241,8 +237,6 @@ final class Reporter
                 // The application has closed the error output.
             }
         }
-
-        return '';
     }
 
     /**

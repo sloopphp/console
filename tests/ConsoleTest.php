@@ -90,6 +90,50 @@ final class ConsoleTest extends TestCase
         yield 'wrong line' => [['acme:chatter', '--nope'], 2];
     }
 
+    public function testFlagForJsonAfterAValueThatLooksLikeTheEndOfTheOptionsMovesWhatIsPrinted(): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:chatter', 'quietly', '--to', '--', '--json'], 'workshop');
+
+        self::assertSame([0, '{"data":{"how":"quietly","volume":"low","to":"--"}}' . "\n"], [$code, $output]);
+        self::assertStringStartsWith("Loading Acme\\NoisyStart\nLoading Acme\\Volume\nStarting.\n", $errors);
+    }
+
+    /**
+     * @param list<string>     $end
+     * @param non-empty-string $start
+     */
+    #[DataProvider('endsWithTheFlagForJson')]
+    public function testLongTextThatIsPrintedBeforeTheLineIsReadGoesToTheErrorOutput(array $end, string $start): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:chatter', 'quietly', ...$end], 'loudshop');
+
+        self::assertSame(0, $code);
+        self::assertStringStartsWith($start, $output);
+        self::assertStringNotContainsString('xxx', $output);
+        self::assertStringContainsString(str_repeat('x', 70_000), $errors);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, non-empty-string}>
+     */
+    public static function endsWithTheFlagForJson(): iterable
+    {
+        yield 'flag' => [['--to', '--', '--json'], '{"data":{"how":"quietly","volume":"low","to":"--"}}' . "\n"];
+        yield 'value' => [['--to', '--json'], "Loading Acme\\NoisyStart\nLoading Acme\\Volume\nStarting.\n"];
+    }
+
+    public function testCommandsOfTheToolFileRunUnlessAPackageHasTheirName(): void
+    {
+        self::assertSame(
+            [0, '{"data":null}' . "\n"],
+            \array_slice($this->runTool(['app:own', '--json']), 0, 2),
+        );
+
+        [$code, $output, $errors] = $this->runTool(['acme:twice']);
+        self::assertSame([1, ''], [$code, $output]);
+        self::assertStringStartsWith('The command "acme:twice" cannot run. It is registered more than once: by acme/tools and by the jib file.', $errors);
+    }
+
     public function testValueThatLooksLikeTheFlagForJsonDoesNotMoveWhatIsPrinted(): void
     {
         [$code, $output, $errors] = $this->runTool(['acme:chatter', 'quietly', '--to', '--json'], 'workshop');

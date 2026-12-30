@@ -13,7 +13,7 @@ final class Chatty
 {
     public function __construct()
     {
-        echo 'Starting';
+        echo str_repeat('Starting', 10_000);
     }
 
     public function run(#[Option('to', 'Whom to tell')] string $listener = ''): CommandResult
