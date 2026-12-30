@@ -51,7 +51,7 @@ final class ConsoleTest extends TestCase
     public function testWhatIsPrintedWhileTheCommandIsCreatedDoesNotEndUpInTheJson(): void
     {
         [$code, $output, $errors] = $this->runTool(['acme:chatter', 'quietly', '--json']);
-        self::assertSame([0, '{"data":{"how":"quietly"}}' . "\n"], [$code, $output]);
+        self::assertSame([0, '{"data":{"how":"quietly","volume":"low","to":""}}' . "\n"], [$code, $output]);
         self::assertStringStartsWith("Starting.\n\nWarning: A warning of the start in ", $errors);
 
         [$code, $output, $errors] = $this->runTool(['acme:chatter', 'fatal', '--json']);
@@ -61,6 +61,41 @@ final class ConsoleTest extends TestCase
         self::assertStringContainsString("\nFatal error: Declaration of ", $errors);
 
         self::assertStringStartsWith("Starting.\n\nWarning: A warning of the start in ", $this->runTool(['acme:chatter', 'quietly'])[1]);
+    }
+
+    /**
+     * @param list<string> $words
+     */
+    #[DataProvider('linesThatLoadClasses')]
+    public function testWhatIsPrintedWhileClassesAreLoadedDoesNotEndUpInTheJson(array $words, int $expected): void
+    {
+        [$code, $output, $errors] = $this->runTool([...$words, '--json'], 'workshop');
+
+        self::assertSame($expected, $code);
+        self::assertStringStartsWith('{"', $output);
+        self::assertSame(1, substr_count($output, "\n"));
+        self::assertStringContainsString("Loading Acme\\NoisyStart\nLoading Acme\\Volume\n", $errors);
+
+        self::assertStringStartsWith("Loading Acme\\NoisyStart\nLoading Acme\\Volume\n", $this->runTool($words, 'workshop')[1]);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, int}>
+     */
+    public static function linesThatLoadClasses(): iterable
+    {
+        yield 'list' => [[], 0];
+        yield 'help' => [['acme:chatter', '--help'], 0];
+        yield 'command' => [['acme:chatter', 'quietly'], 0];
+        yield 'wrong line' => [['acme:chatter', '--nope'], 2];
+    }
+
+    public function testValueThatLooksLikeTheFlagForJsonDoesNotMoveWhatIsPrinted(): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:chatter', 'quietly', '--to', '--json'], 'workshop');
+
+        self::assertSame([0, "shutdown of the application\n"], [$code, $errors]);
+        self::assertStringStartsWith("Loading Acme\\NoisyStart\nLoading Acme\\Volume\nStarting.\n", $output);
     }
 
     public function testBrokenApplicationOnlyStopsACommandThatNeedsIt(): void

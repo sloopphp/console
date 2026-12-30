@@ -142,18 +142,21 @@ They are there as soon as the package is installed. A name that is registered tw
 | 2 | The command line is wrong. Nothing has run |
 | 141 | Whoever read the output is gone, such as `head` (not on Windows) |
 
-An exception or a fatal error in a shutdown function of the application ends with 255, the exit code of PHP. A shutdown function that calls `exit()` decides the exit code, also after an error. A line of a command, the list or the help that cannot be written is an exception too, also with `--json`, when they go to the error output.
+A line of a command, the list or the help that cannot be written is an exception too, also with `--json`, when they go to the error output.
 
-With `--json`, the output has one JSON document. What the command writes to its `Output` goes to the error output, and so do warnings of PHP and what the application prints while it starts.
+With `--json`, the output has one JSON document:
 
 - Success: `{"data": …}`, with `null` if the command returned no data
-- Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none. An exception is in `errors.exception`, followed by those that caused it. The stack traces have no values of arguments
+- Failure: `{"error": {"message": …, "errors": …}}`, without `errors` if there are none or they cannot be encoded. An exception is in `errors.exception`, followed by those that caused it. The stack traces have no values of arguments
 
-Some things are up to the application and the command:
+What the command writes to its `Output` goes to the error output, and so do warnings of PHP and anything printed while classes are loaded, the application starts or the data is encoded.
 
-- What a command prints with `echo` or writes to `STDOUT` itself is not moved.
-- A command that calls `exit()` gives no document.
-- `display_errors` and `zend.exception_ignore_args` are set for the run. If a command sets them itself, PHP can write its messages to the output, and the values of arguments in the stack trace of a fatal error. The same goes for a fatal error while the application starts, if the application has set them; its message only gets to the output if memory has run out.
+`Console` can only answer for what happens under its control. The rest is up to the application and the command:
+
+- What `run()` prints with `echo` is not moved, nor what anybody writes to `STDOUT` itself or prints after closing all output buffers.
+- `exit()` ends with its own code and without a document.
+- Shutdown functions and destructors of the application can still print, and change the exit code. An exception or a fatal error there ends with 255, the exit code of PHP.
+- `Console` sets `display_errors` and `zend.exception_ignore_args`. If a command changes them, or the application does and a fatal error follows while it starts, PHP can write its message to the output and the values of arguments to the stack trace.
 
 ## Development
 

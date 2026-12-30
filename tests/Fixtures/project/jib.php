@@ -13,10 +13,17 @@ $loader->addPsr4('Sloop\\Console\\', __DIR__ . '/../../../src');
 $loader->addPsr4('Acme\\', __DIR__ . '/deps/acme/tools/src');
 $loader->register(true);
 
+$tool = basename($argv[0] ?? '', '.php');
+if ($tool === 'workshop') {
+    spl_autoload_register(static function (string $class): void {
+        echo str_starts_with($class, 'Acme\\') ? 'Loading ' . $class . "\n" : '';
+    }, prepend: true);
+}
+
 // What an application may do that Console must cope with.
 ini_set('display_errors', '1');
 register_shutdown_function(static function (): void {
     fwrite(STDERR, "shutdown of the application\n");
 });
 
-exit(new Console(basename($argv[0] ?? '', '.php'), __DIR__, static fn (): ContainerInterface => throw new RuntimeException('The application is broken.'))->run($argv ?? []));
+exit(new Console($tool, __DIR__, static fn (): ContainerInterface => throw new RuntimeException('The application is broken.'))->run($argv ?? []));

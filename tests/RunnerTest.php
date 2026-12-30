@@ -16,6 +16,7 @@ use Sloop\Console\CommandResult;
 use Sloop\Console\Project;
 use Sloop\Console\Runner;
 use Sloop\Console\Tests\Fixtures\Answer;
+use Sloop\Console\Tests\Fixtures\Chatty;
 use Sloop\Console\Tests\Fixtures\Copy;
 use Sloop\Console\Tests\Fixtures\Explode;
 use Sloop\Console\Tests\Fixtures\Fail;
@@ -735,6 +736,10 @@ final class RunnerTest extends TestCase
         yield 'nothing but empty lines' => [static function (): void {
             echo "\n";
         }, ''];
+        yield 'more than is kept' => [static function (): void {
+            echo str_repeat('x', 65_536);
+            echo 'y';
+        }, str_repeat('x', 65_536) . "\ny\n"];
         yield 'buffers left open' => [static function (): void {
             ob_start();
             echo 'One';
@@ -747,9 +752,26 @@ final class RunnerTest extends TestCase
         }, "One\n"];
     }
 
+    public function testWhatIsPrintedWhileTheDataIsEncodedGoesToTheErrorOutput(): void
+    {
+        $data = new class () implements JsonSerializable {
+            public function jsonSerialize(): string
+            {
+                echo 'Encoding';
+
+                return 'data';
+            }
+        };
+
+        self::assertSame([0, '{"data":["data"]}' . "\n", "Encoding\n"], $this->answer(CommandResult::success([$data])));
+    }
+
     public function testWhatTheApplicationPrintsWhileItStartsStaysWithoutJson(): void
     {
-        $container = static function (): ContainerInterface {
+        $level     = ob_get_level();
+        $container = static function () use ($level): ContainerInterface {
+            // Shown at once, before what the command says.
+            self::assertSame($level, ob_get_level());
             echo 'Starting';
 
             return new ScriptedContainer(new Answer(CommandResult::success()));
@@ -757,6 +779,12 @@ final class RunnerTest extends TestCase
 
         $this->expectOutputString('Starting');
         self::assertSame([0, '', ''], $this->runLine(['answer'], ['answer' => Answer::class], $container));
+    }
+
+    public function testWhatIsPrintedStaysIfTheFlagForJsonIsTheValueOfAnOption(): void
+    {
+        $this->expectOutputString('Starting');
+        self::assertSame([0, '', ''], $this->runLine(['chatty', '--to', '--json'], ['chatty' => Chatty::class]));
     }
 
     public function testErrorOutputThatTheApplicationClosedDoesNotStopTheReport(): void

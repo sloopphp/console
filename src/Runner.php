@@ -59,6 +59,13 @@ final class Runner
     private const int FATAL = \E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_COMPILE_ERROR | \E_USER_ERROR | \E_RECOVERABLE_ERROR;
 
     /**
+     * Bytes printed by others that are kept before they are moved.
+     *
+     * @var int
+     */
+    private const int PIECE = 65_536;
+
+    /**
      * What run() holds until it ends, or null before the first run.
      *
      * @var WeakReference<stdClass>|null
@@ -114,7 +121,23 @@ final class Runner
             return $this->reportingExceptions($words);
         } catch (Throwable $exception) {
             return $this->afterFailedReport($exception);
+        } finally {
+            // For the shutdown functions and destructors: the application or the command may have changed them.
+            self::keepErrorsApart();
         }
+    }
+
+    /**
+     * Send the messages of PHP to the error output, without the values of arguments in a stack trace.
+     *
+     * PHP writes the stack trace of a fatal error itself.
+     *
+     * @return void
+     */
+    public static function keepErrorsApart(): void
+    {
+        ini_set('display_errors', 'stderr');
+        ini_set('zend.exception_ignore_args', '1');
     }
 
     /**
@@ -176,6 +199,10 @@ final class Runner
     /**
      * Find out what the command line asks for and do it.
      *
+     * Only what run() of the command prints itself reaches the output with JSON.
+     * Loading the classes, starting the application and encoding the data run
+     * code of others, too.
+     *
      * @param  list<string>         $words Words of the command line, without the name of the tool
      * @return int                  Exit code
      * @throws DeclarationException If the command cannot run the way it is declared
@@ -189,13 +216,78 @@ final class Runner
      */
     private function dispatch(array $words): int
     {
+        $call = $this->aside(fn (): ?Closure => $this->prepare($words));
+        if ($call === null) {
+            return self::SUCCESS;
+        }
+        $result = $call();
+
+        return $this->aside(fn (): int => $this->finish($result));
+    }
+
+    /**
+     * Do something during which nothing but the JSON document may get to the output, if that is for JSON.
+     *
+     * What is printed goes to the error output in pieces, a line each. PHP prints its
+     * own message to the output if memory runs out here.
+     *
+     * @template T
+     * @param  Closure(): T $task What to do
+     * @return T            What it returned
+     * @throws Throwable    Whatever it throws
+     */
+    private function aside(Closure $task): mixed
+    {
+        if (!$this->reporter->isJson()) {
+            return $task();
+        }
+
+        $level = ob_get_level();
+        ob_start($this->divert(...), self::PIECE);
+        try {
+            return $task();
+        } finally {
+            // The task can have closed the buffer, or left others open in it.
+            for ($open = ob_get_level() - $level; $open > 0; $open--) {
+                ob_end_flush();
+            }
+        }
+    }
+
+    /**
+     * Hand what was printed to the reporter of the time when it ends: --json can turn out to be the value of an option.
+     *
+     * @param  string $printed Text that was printed
+     * @return string What may go to the output
+     */
+    private function divert(string $printed): string
+    {
+        return $this->reporter->divert($printed);
+    }
+
+    /**
+     * Do all that comes before the command runs, or show what the command line asks for instead.
+     *
+     * @param  list<string>                    $words Words of the command line, without the name of the tool
+     * @return (Closure(): CommandResult)|null Runs the command. Null if there is nothing to run
+     * @throws DeclarationException            If the command cannot run the way it is declared
+     * @throws JsonException                   If the list or the help cannot be encoded as JSON
+     * @throws LogicException                  If the application has no container
+     * @throws RuntimeException                If the installed packages cannot be read, or PCRE fails on a text
+     * @throws Throwable                       Whatever the application or the constructor of the command throws
+     * @throws TypeError                       If the output or the error output has been closed
+     * @throws UsageException                  If the command line is wrong
+     * @throws WriteException                  If the output or the error output does not take what is written
+     */
+    private function prepare(array $words): ?Closure
+    {
         [$name, $rest] = LineParser::splitName($words);
         if ($name === null) {
             // Refuses what contradicts itself.
             LineParser::flags($rest);
             $this->list($this->registry());
 
-            return self::SUCCESS;
+            return null;
         }
 
         $registered = $this->registry()->find($name);
@@ -208,16 +300,16 @@ final class Runner
         $help = new Help($this->tool, $name, $command);
         $line = $this->parse($command, $rest, $help);
         if ($line === null) {
-            return self::SUCCESS;
+            return null;
         }
         $this->reporter = new Reporter($this->output, $this->errors, $line->flags);
         if ($line->flags->help) {
             $this->showHelp($help);
 
-            return self::SUCCESS;
+            return null;
         }
 
-        return $this->finish($this->call($command, $line));
+        return $this->create($command, $line);
     }
 
     /**
@@ -262,15 +354,15 @@ final class Runner
     }
 
     /**
-     * Create the command and call it.
+     * Create the command.
      *
-     * @param  CommandSignature $command Command to run
-     * @param  ParsedLine       $line    Command line that fits it
-     * @return CommandResult
-     * @throws LogicException   If the container returns something else than the command
-     * @throws Throwable        Whatever the application or the command throws
+     * @param  CommandSignature         $command Command to run
+     * @param  ParsedLine               $line    Command line that fits it
+     * @return Closure(): CommandResult Runs it. Throws a LogicException if the container returned something else than the command
+     * @throws LogicException           If the application has no container
+     * @throws Throwable                Whatever the application or the constructor of the command throws
      */
-    private function call(CommandSignature $command, ParsedLine $line): CommandResult
+    private function create(CommandSignature $command, ParsedLine $line): Closure
     {
         $arguments = [];
         foreach ($command->parameters as $parameter) {
@@ -283,17 +375,19 @@ final class Runner
 
         // Only a command that takes something from the application pays for it, and breaks with it.
         $class  = $command->class;
-        $object = $this->reporter->aside(fn (): mixed => $command->needsApplication ? $this->fromApplication($class) : new $class());
-        // The application may have changed them while it started.
-        ini_set('display_errors', 'stderr');
-        ini_set('zend.exception_ignore_args', '1');
-        $result = $object instanceof $class && \is_callable([$object, 'run']) ? $object->run(...$arguments) : null;
-        // A command cannot return anything else: CommandSignature has checked the return type.
-        if (!$result instanceof CommandResult) {
-            throw new LogicException('The container of the application returned ' . get_debug_type($object) . ' for ' . $class . '.');
-        }
+        $object = $command->needsApplication ? $this->fromApplication($class) : new $class();
+        // The application may have changed the settings while it started.
+        self::keepErrorsApart();
 
-        return $result;
+        return static function () use ($object, $class, $arguments): CommandResult {
+            $result = $object instanceof $class && \is_callable([$object, 'run']) ? $object->run(...$arguments) : null;
+            // A command cannot return anything else: CommandSignature has checked the return type.
+            if (!$result instanceof CommandResult) {
+                throw new LogicException('The container of the application returned ' . get_debug_type($object) . ' for ' . $class . '.');
+            }
+
+            return $result;
+        };
     }
 
     /**

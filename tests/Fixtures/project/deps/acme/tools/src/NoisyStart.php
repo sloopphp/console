@@ -7,6 +7,7 @@ namespace Acme;
 use Sloop\Console\Argument;
 use Sloop\Console\Command;
 use Sloop\Console\CommandResult;
+use Sloop\Console\Option;
 
 #[Command('Print while it is created')]
 final class NoisyStart
@@ -23,8 +24,14 @@ final class NoisyStart
         }
     }
 
-    public function run(#[Argument('How to start')] string $how): CommandResult
-    {
-        return CommandResult::success(['how' => $how]);
+    public function run(
+        #[Argument('How to start')]
+        string $how,
+        #[Option('volume', 'How loud')]
+        Volume $volume = Volume::Low,
+        #[Option('to', 'Whom to tell')]
+        string $listener = '',
+    ): CommandResult {
+        return CommandResult::success(['how' => $how, 'volume' => $volume, 'to' => $listener]);
     }
 }

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Sloop\Console\Tests;
 
 use ArrayObject;
+use DomainException;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Sloop\Console\CommandResult;
 use Sloop\Console\Console;
+use Sloop\Console\Project;
+use Sloop\Console\Runner;
 use Sloop\Console\Tests\Fixtures\Answer;
 use Sloop\Console\Tests\Fixtures\ScriptedContainer;
 use Sloop\Console\Tests\Fixtures\Shutdown;
@@ -76,6 +79,23 @@ final class ConsoleInProcessTest extends TestCase
 
         self::assertSame(['stderr', '1'], $seen->getArrayCopy());
         self::assertSame('1', \ini_get('zend.exception_ignore_args'));
+    }
+
+    public function testErrorsOfPhpStayOnTheErrorOutputAfterAnApplicationThatFailedToStart(): void
+    {
+        $container = static function (): never {
+            ini_set('display_errors', '1');
+            ini_set('zend.exception_ignore_args', '0');
+
+            throw new DomainException('No database.');
+        };
+        $errors    = fopen('php://memory', 'w+');
+        $output    = fopen('php://memory', 'w+');
+        self::assertIsResource($errors);
+        self::assertIsResource($output);
+
+        self::assertSame(1, new Runner('jib', new Project('/app'), $container, ['answer' => Answer::class], $output, $errors)->run(['answer']));
+        self::assertSame(['stderr', '1'], [\ini_get('display_errors'), \ini_get('zend.exception_ignore_args')]);
     }
 
     public function testNothingHappensAtTheEndOfARunWithoutAFatalError(): void

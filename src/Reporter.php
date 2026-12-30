@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Sloop\Console;
 
-use Closure;
 use JsonException;
 use RuntimeException;
 use Sloop\Terminal\Output;
@@ -213,41 +212,27 @@ final class Reporter
     }
 
     /**
-     * Do something that must not print to the output of the process when that is for JSON.
+     * Tell whether the output of the process is for a JSON document.
      *
-     * What it prints goes to the error output when it ends. PHP drops that and prints
-     * its own message to the output if memory runs out here.
-     *
-     * @param  Closure(): mixed $task What to do
-     * @return mixed            What it returned
-     * @throws Throwable        Whatever it throws
+     * @return bool
      */
-    public function aside(Closure $task): mixed
+    public function isJson(): bool
     {
-        if (!$this->flags->json) {
-            return $task();
-        }
-
-        $level = ob_get_level();
-        ob_start($this->divert(...));
-        try {
-            return $task();
-        } finally {
-            // The task can have closed the buffer, or left others open in it.
-            for ($open = ob_get_level() - $level; $open > 0; $open--) {
-                ob_end_flush();
-            }
-        }
+        return $this->flags->json;
     }
 
     /**
-     * Write what was printed to the error output, and leave nothing of it for the output.
+     * Move what other code has printed to the error output if the output is for JSON.
      *
      * @param  string $printed Text that was printed
-     * @return string Always empty
+     * @return string What may go to the output
      */
-    private function divert(string $printed): string
+    public function divert(string $printed): string
     {
+        if (!$this->flags->json) {
+            return $printed;
+        }
+
         $text = trim($printed, "\n");
         if ($text !== '') {
             try {

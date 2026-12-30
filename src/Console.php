@@ -55,9 +55,7 @@ final readonly class Console
      */
     public function run(array $argv): int
     {
-        ini_set('display_errors', 'stderr');
-        // PHP writes the stack trace of a fatal error itself.
-        ini_set('zend.exception_ignore_args', '1');
+        Runner::keepErrorsApart();
         $runner  = new Runner($this->name, new Project($this->basePath), $this->container, $this->commands, STDOUT, STDERR);
         $reserve = new ArrayObject([str_repeat("\0", self::RESERVE)]);
         register_shutdown_function(static function () use ($runner, $reserve): void {

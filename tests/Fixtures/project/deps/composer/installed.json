@@ -10,6 +10,9 @@
                         "acme:needs": "Acme\\NeedsApplication",
                         "acme:chatter": "Acme\\NoisyStart"
                     },
+                    "workshop": {
+                        "acme:chatter": "Acme\\NoisyStart"
+                    },
                     "shipyard": {
                         "acme:misbehave": "Acme\\Misbehave"
                     }
