@@ -246,6 +246,14 @@ final class ConsoleTest extends TestCase
         self::assertStringStartsWith('{"error":{"message":"Allowed memory size of ', $output);
     }
 
+    public function testBufferThatPhpKeepsOpenDoesNotChangeTheReport(): void
+    {
+        [$code, $output, $errors] = $this->runTool(['acme:misbehave', 'stuck', '--json']);
+
+        self::assertSame([0, "shutdown of the application\n"], [$code, $errors]);
+        self::assertStringStartsWith('{"data":{"how":"stuck"}}' . "\nline 0\n", $output);
+    }
+
     public function testCommandThatExitsKeepsItsExitCode(): void
     {
         self::assertSame([7, ''], \array_slice($this->runTool(['acme:misbehave', 'exit', '--json']), 0, 2));

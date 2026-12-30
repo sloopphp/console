@@ -35,7 +35,7 @@ final class Misbehave
             'time'    => $this->waitWith('hunter2'),
             'exit'    => $this->exitAfterASilencedWarning(),
             'lines'   => $this->writeLines($out),
-            'echo', 'open' => $this->echoLines($how === 'open'),
+            'echo', 'open', 'stuck' => $this->echoLines($how),
             default   => $out->line($project->basePath),
         };
 
@@ -76,10 +76,10 @@ final class Misbehave
         exit(7);
     }
 
-    private function echoLines(bool $isBuffered): void
+    private function echoLines(string $how): void
     {
-        if ($isBuffered) {
-            ob_start();
+        if ($how !== 'echo') {
+            ob_start(null, 0, $how === 'open' ? \PHP_OUTPUT_HANDLER_STDFLAGS : 0);
         }
         for ($line = 0; $line < 100_000; $line++) {
             echo 'line ' . $line . "\n";

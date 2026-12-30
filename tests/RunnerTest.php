@@ -27,6 +27,7 @@ use Sloop\Console\Tests\Fixtures\Move;
 use Sloop\Console\Tests\Fixtures\Pick;
 use Sloop\Console\Tests\Fixtures\Quiet;
 use Sloop\Console\Tests\Fixtures\ScriptedContainer;
+use Sloop\Console\Tests\Fixtures\Shutdown;
 use Sloop\Console\Tests\Fixtures\Unfinished;
 use Sloop\Console\Tests\Fixtures\Wrap;
 use Sloop\Terminal\Output;
@@ -50,8 +51,15 @@ final class RunnerTest extends TestCase
 
     private string $displayErrors;
 
+    public static function setUpBeforeClass(): void
+    {
+        require_once __DIR__ . '/Fixtures/shutdown_functions.php';
+    }
+
     protected function setUp(): void
     {
+        Shutdown::$error     = null;
+        Shutdown::$stuck     = null;
         $this->displayErrors = (string) \ini_get('display_errors');
         ini_set('display_errors', '1');
         $this->installed = tempnam(sys_get_temp_dir(), 'console-');
@@ -135,13 +143,14 @@ final class RunnerTest extends TestCase
         [$code, $output, $errors] = $this->runLine(['unfinished', 'throw', '--json'], ['unfinished' => Unfinished::class]);
 
         self::assertSame(1, $code);
-        self::assertSame([RuntimeException::class, DomainException::class], array_column((array) self::at(json_decode($output, true), 'error', 'errors', 'exception'), 'class'));
-        self::assertStringStartsWith("Cleaning up\nRuntimeException: It could not be finished.\n", $errors);
+        self::assertSame([DomainException::class], array_column((array) self::at(json_decode($output, true), 'error', 'errors', 'exception'), 'class'));
+        self::assertStringStartsWith("DomainException: There is no disk.\n", $errors);
+        self::assertStringContainsString("\nCleaning up\nRuntimeException: It could not be finished.\n", $errors);
 
         $this->expectOutputString('');
         $container = static fn (): ContainerInterface => new ScriptedContainer(new Unfinished());
         $output    = $this->runLine(['answer', '--json'], ['answer' => Answer::class], $container)[1];
-        self::assertSame('The container of the application returned ' . Unfinished::class . ' for ' . Answer::class . '.', self::at(json_decode($output, true), 'error', 'errors', 'exception', 1, 'message'));
+        self::assertSame('The container of the application returned ' . Unfinished::class . ' for ' . Answer::class . '.', self::at(json_decode($output, true), 'error', 'errors', 'exception', 0, 'message'));
     }
 
     public function testReasonOfAFailureIsReportedOnceAlthoughTheCommandHasClosedTheErrorOutput(): void
@@ -158,6 +167,82 @@ final class RunnerTest extends TestCase
 
         self::assertSame(1, new Runner('jib', new Project('/app'), $container, ['answer' => Answer::class], $output, $errors, $this->installed)->run(['answer', '--json']));
         self::assertSame('{"error":{"message":"The disk is full."}}' . "\n", stream_get_contents($output, offset: 0));
+    }
+
+    public function testPartsOfACommandGoBeforeTheReportAlthoughItFails(): void
+    {
+        [$code, $output, $errors] = $this->runLine(['unfinished', 'parts', '--json'], ['unfinished' => Unfinished::class]);
+        gc_collect_cycles();
+
+        $this->expectOutputString('');
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"It could not be finished.",', $output);
+        self::assertStringStartsWith("Cleaning up, and a part\n", $errors);
+    }
+
+    public function testWhatACommandPrintsWhenItGoesIsMovedAlthoughSomethingElseFailsBefore(): void
+    {
+        $refusing = fopen('php://memory', 'r');
+        $errors   = fopen('php://memory', 'w+');
+        self::assertIsResource($refusing);
+        self::assertIsResource($errors);
+
+        self::assertSame(1, new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), ['unfinished' => Unfinished::class], $refusing, $errors, $this->installed)->run(['unfinished', 'error', '--json']));
+        [$code, , $more] = $this->runLine(['unfinished', 'open', '--json'], ['unfinished' => Unfinished::class]);
+        gc_collect_cycles();
+
+        $this->expectOutputString('');
+        self::assertStringContainsString("Cleaning up\n", (string) stream_get_contents($errors, offset: 0));
+        self::assertSame(1, $code);
+        self::assertStringStartsWith("Cleaning up\n", $more);
+        self::assertStringContainsString('DomainException: The buffer cannot be closed.', $more);
+    }
+
+    public function testBuffersThatAnApplicationLeavesOpenAreClosedAlthoughItFails(): void
+    {
+        $level     = ob_get_level();
+        $container = static function (): never {
+            ob_start();
+            echo 'Starting';
+
+            throw new LogicException('There is no database.');
+        };
+
+        $this->expectOutputString('Starting');
+        self::assertSame(1, $this->runLine(['answer'], ['answer' => Answer::class], $container)[0]);
+        self::assertSame($level, ob_get_level());
+    }
+
+    public function testReaderThatIsGoneIsNotReportedAlthoughTheCommandFailsWhenItGoes(): void
+    {
+        $errors = fopen('php://memory', 'w+');
+        self::assertIsResource($errors);
+        $this->expectOutputString('Cleaning up');
+
+        self::assertSame(141, new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), ['unfinished' => Unfinished::class], self::pipeWithoutReader(), $errors, $this->installed)->run(['unfinished', 'write']));
+        self::assertSame('', stream_get_contents($errors, offset: 0));
+    }
+
+    public function testBufferThatCannotBeClosedIsAFailureAndNotASuccess(): void
+    {
+        [$code, $output, $errors] = $this->runLine(['open', 'broken', '--json'], ['open' => LeaveOpen::class]);
+
+        $this->expectOutputString('Left open');
+        self::assertSame(1, $code);
+        self::assertStringStartsWith('{"error":{"message":"It cannot be closed.",', $output);
+        self::assertStringStartsWith("RuntimeException: It cannot be closed.\n", $errors);
+    }
+
+    public function testBufferThatPhpKeepsOpenIsLeftToPhp(): void
+    {
+        $level           = ob_get_level();
+        Shutdown::$stuck = $level;
+        $result          = $this->runLine(['open', '--json'], ['open' => LeaveOpen::class]);
+        $left            = ob_get_level();
+        $printed         = ob_get_clean();
+
+        self::assertSame([0, '{"data":null}' . "\n", ''], $result);
+        self::assertSame([$level + 1, 'Left open'], [$left, $printed]);
     }
 
     public function testBuffersThatTheCommandLeavesOpenAreClosed(): void
@@ -771,6 +856,14 @@ final class RunnerTest extends TestCase
         [$code, $output, $errors] = $this->runLine(['answer'], ['answer' => Answer::class], $container);
         self::assertSame([1, "\n"], [$code, $output]);
         self::assertStringStartsWith(WriteException::class . ': ', $errors);
+
+        // The output of the process fails too, but not because nobody reads it.
+        $refusing = fopen('php://memory', 'r');
+        self::assertIsResource($refusing);
+        $reasons = fopen('php://memory', 'w+');
+        self::assertIsResource($reasons);
+        self::assertSame(1, new Runner('jib', new Project('/app'), $container, ['answer' => Answer::class], $refusing, $reasons, $this->installed)->run(['answer']));
+        self::assertStringStartsWith(WriteException::class . ': ', (string) stream_get_contents($reasons, offset: 0));
     }
 
     public function testJsonThatCannotBeWrittenIsNotFollowedByAnother(): void
@@ -1015,6 +1108,21 @@ final class RunnerTest extends TestCase
         $made['runner']->run(['answer', ...array_values($words)]);
 
         return array_values($seen->getArrayCopy());
+    }
+
+    public function testErrorThatDidNotEndPhpIsNotAFailure(): void
+    {
+        $output = fopen('php://memory', 'w+');
+        self::assertIsResource($output);
+        $runner = new Runner('jib', new Project('/app'), static fn (): never => throw new LogicException(), self::COMMANDS, $output, $output, $this->installed);
+
+        // What opcache_compile_file() leaves when it cannot compile a file.
+        $error           = ['type' => E_COMPILE_ERROR, 'message' => 'Cannot redeclare function run()', 'file' => '/app/run.php', 'line' => 3];
+        Shutdown::$error = $error + ['trace' => []];
+        self::assertSame(0, $runner->run(['quiet']));
+
+        self::assertNull($runner->fatal($error, 0));
+        self::assertSame(1, $runner->fatal(['line' => 4] + $error, 0));
     }
 
     public function testFatalErrorIsAnsweredOnceWithJson(): void

@@ -88,6 +88,15 @@ final class Runner
     private bool $isRead = false;
 
     /**
+     * Last error of PHP when run() ended, which has not ended PHP even if its type says so.
+     *
+     * OPcache leaves such an error when it cannot compile a file.
+     *
+     * @var array{type: int, message: string, file?: string, line?: int}|null
+     */
+    private ?array $survived = null;
+
+    /**
      * Prepare a run.
      *
      * @param  string                  $tool      Name of the tool, such as jib
@@ -131,6 +140,7 @@ final class Runner
         } catch (Throwable $exception) {
             return $this->afterFailedReport($exception);
         } finally {
+            $this->survived = self::withoutTrace(error_get_last());
             // For the shutdown functions and destructors: the application or the command may have changed them.
             self::keepErrorsApart();
         }
@@ -162,7 +172,7 @@ final class Runner
     public function fatal(?array $error, int $aborted): ?int
     {
         $isKnown = $error !== null && ($error['type'] & self::FATAL) !== 0;
-        if (!$isKnown && $this->running?->get() === null) {
+        if ($this->running?->get() === null && (!$isKnown || self::withoutTrace($error) === $this->survived)) {
             return null;
         }
         if (!$isKnown && $aborted === 1 && $this->reporter->isGone()) {
@@ -189,6 +199,19 @@ final class Runner
     }
 
     /**
+     * Leave out the stack trace of an error of PHP, which the same error does not have any more at the end of PHP.
+     *
+     * @param  array{type: int, message: string, file?: string, line?: int, trace?: mixed}|null $error Error, from error_get_last()
+     * @return array{type: int, message: string, file?: string, line?: int}|null
+     */
+    private static function withoutTrace(?array $error): ?array
+    {
+        unset($error['trace']);
+
+        return $error;
+    }
+
+    /**
      * Run a command line and report what it throws.
      *
      * @param  list<string>     $words Words of the command line, without the name of the tool
@@ -203,22 +226,41 @@ final class Runner
         $level = ob_get_level();
         try {
             return $this->dispatch($words);
-        } catch (UsageException $exception) {
+        } catch (Throwable $exception) {
+            return $this->failed($exception);
+        } finally {
+            // If PHP closed what has been left open, a text that the output does not take would end it with an exit code of its own.
+            self::closeBuffers($level);
+        }
+    }
+
+    /**
+     * Report an exception.
+     *
+     * @param  Throwable        $exception What was thrown
+     * @return int              Exit code
+     * @throws JsonException    If the report cannot be encoded as JSON
+     * @throws RuntimeException If PCRE fails on a text
+     * @throws TypeError        If the output or the error output has been closed
+     * @throws WriteException   If the output does not take the report
+     */
+    private function failed(Throwable $exception): int
+    {
+        if ($exception instanceof UsageException) {
             $this->reporter->failure($exception->getMessage());
             $this->reporter->note('Run "' . $this->tool . '" to list the commands, or "' . $this->tool . ' <command> --help" to see how to use one.');
 
             return self::USAGE;
-        } catch (DeclarationException $exception) {
-            $this->reporter->failure($exception->getMessage());
-        } catch (Throwable $exception) {
-            if ($this->reporter->isUnread($exception)) {
-                return self::BROKEN_PIPE;
-            }
-            $this->reporter->exception($exception);
-        } finally {
-            // If PHP closed what the command has left open, a text that the output does not take would end it with an exit code of its own.
-            self::closeBuffers($level);
         }
+        if ($exception instanceof DeclarationException) {
+            $this->reporter->failure($exception->getMessage());
+
+            return self::FAILURE;
+        }
+        if ($this->reporter->isUnread($exception)) {
+            return self::BROKEN_PIPE;
+        }
+        $this->reporter->exception($exception);
 
         return self::FAILURE;
     }
@@ -231,7 +273,11 @@ final class Runner
      */
     private static function closeBuffers(int $level): void
     {
-        foreach (\array_slice(ob_get_status(true), $level) as $_) {
+        foreach (array_reverse(array_column(\array_slice(ob_get_status(true), $level), 'flags')) as $flags) {
+            if (!\is_int($flags) || ($flags & \PHP_OUTPUT_HANDLER_REMOVABLE) === 0) {
+                // Only PHP itself can close this one, when it ends.
+                return;
+            }
             ob_end_flush();
         }
     }
@@ -256,6 +302,7 @@ final class Runner
      */
     private function dispatch(array $words): int
     {
+        $level = ob_get_level();
         // Until the line is read, --json can be the value of an option or the flag, so whatever has it gets the buffer.
         $call = $this->aside(fn (): ?Closure => $this->prepare($words), \in_array('--json', $words, true));
         if ($call === null) {
@@ -269,7 +316,52 @@ final class Runner
         $command = new ArrayObject([$call]);
         unset($call);
 
-        return $this->aside(fn (): int => $this->finish($result, $command), $this->reporter->isJson());
+        return $this->settle($result, $command, $level);
+    }
+
+    /**
+     * Report how a command ended, and clean up after it.
+     *
+     * Closing what it has left open and letting go of it can still fail. The reason of
+     * a failure must not get lost, so that is reported first, but a success comes last.
+     *
+     * @param  CommandResult|Throwable                    $result  Result of the command, or what it threw
+     * @param  ArrayObject<int, Closure(): CommandResult> $command What holds the command
+     * @param  int                                        $level   Number of output buffers that were open before
+     * @return int                                        Exit code
+     * @throws JsonException                              If its data cannot be encoded as JSON
+     * @throws RuntimeException                           If PCRE fails on a text
+     * @throws Throwable                                  Whatever a buffer or the destructor of the command throws
+     * @throws TypeError                                  If the output or the error output has been closed
+     * @throws WriteException                             If one of them does not take the report
+     */
+    private function settle(CommandResult|Throwable $result, ArrayObject $command, int $level): int
+    {
+        $isJson  = $this->reporter->isJson();
+        $code    = self::SUCCESS;
+        $success = null;
+        try {
+            if ($result instanceof Throwable) {
+                $code = $this->aside(fn (): int => $this->failed($result), $isJson);
+            } elseif ($result->message !== null) {
+                $code = self::FAILURE;
+                $this->aside(fn () => $this->reporter->failure($result->message, $result->data ?? []), $isJson);
+            } else {
+                $success = fn () => $this->reporter->success($result->data);
+            }
+        } finally {
+            try {
+                // Not aside: this is what run() has printed itself.
+                self::closeBuffers($level);
+            } finally {
+                $this->aside(static fn () => self::letGo($command), $isJson);
+            }
+        }
+        if ($success !== null) {
+            $this->aside($success, $isJson);
+        }
+
+        return $code;
     }
 
     /**
@@ -467,42 +559,6 @@ final class Runner
     }
 
     /**
-     * Let go of a command and report its result, unless it threw an exception.
-     *
-     * Its destructor can still fail. A success is only reported when it has not,
-     * but the reason of a failure must not get lost, so that is reported first.
-     *
-     * @param  CommandResult|Throwable                    $result  Result of the command, or what it threw
-     * @param  ArrayObject<int, Closure(): CommandResult> $command What holds the command
-     * @return int                                        Exit code
-     * @throws JsonException                              If its data cannot be encoded as JSON
-     * @throws RuntimeException                           If PCRE fails on a text
-     * @throws Throwable                                  What the command threw, or whatever its destructor throws
-     * @throws TypeError                                  If the output or the error output has been closed
-     * @throws WriteException                             If one of them does not take the report
-     */
-    private function finish(CommandResult|Throwable $result, ArrayObject $command): int
-    {
-        if ($result instanceof CommandResult && $result->message === null) {
-            self::letGo($command);
-            $this->reporter->success($result->data);
-
-            return self::SUCCESS;
-        }
-
-        try {
-            if ($result instanceof Throwable) {
-                throw $result;
-            }
-            $this->reporter->failure($result->message, $result->data ?? []);
-        } finally {
-            self::letGo($command);
-        }
-
-        return self::FAILURE;
-    }
-
-    /**
      * Let go of a command, also if it refers to itself, such as with a closure that it keeps.
      *
      * @param  ArrayObject<int, Closure(): CommandResult> $command What holds the command
@@ -511,8 +567,11 @@ final class Runner
      */
     private static function letGo(ArrayObject $command): void
     {
-        $command->exchangeArray([]);
-        gc_collect_cycles();
+        try {
+            $command->exchangeArray([]);
+        } finally {
+            gc_collect_cycles();
+        }
     }
 
     /**

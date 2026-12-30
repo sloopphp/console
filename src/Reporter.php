@@ -52,7 +52,7 @@ final class Reporter
     private bool $answered = false;
 
     /**
-     * Whether nobody reads the JSON document.
+     * Whether nobody reads the output any more.
      *
      * @var bool
      */
@@ -95,7 +95,6 @@ final class Reporter
      *
      * @param  array<array-key, mixed> $data Data of the result
      * @return void
-     * @throws JsonException           If the data cannot be encoded as JSON
      * @throws RuntimeException        If PCRE fails on the document
      * @throws TypeError               If the output has been closed
      * @throws WriteException          If the output does not take the document
@@ -208,8 +207,8 @@ final class Reporter
             $this->output->line();
 
             return false;
-        } catch (Throwable) {
-            return true;
+        } catch (Throwable $exception) {
+            return $this->unread = self::isBrokenPipe($exception);
         }
     }
 
