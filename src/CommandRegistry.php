@@ -82,7 +82,7 @@ final class CommandRegistry
             }
         }
         if ($reasons !== []) {
-            throw new DeclarationException('The command "' . $name . '" cannot run. ' . implode(' ', $reasons));
+            throw new DeclarationException('The command "' . $name . '" cannot run. ' . implode(' ', array_unique($reasons)));
         }
 
         // One that is registered more than once is among the broken ones.

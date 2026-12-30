@@ -138,6 +138,16 @@ final class CommandRegistryTest extends TestCase
         $registry->find('migrate');
     }
 
+    public function testReasonThatTwoEntriesShareIsGivenOnce(): void
+    {
+        $registry = $this->registry(['sloop' => ['jib' => ['Migrate' => 'Acme\Migrate']]], ['Migrate' => 'App\Migrate']);
+        self::assertCount(2, $registry->broken());
+
+        $this->expectException(DeclarationException::class);
+        $this->expectExceptionMessageMatches('/\AThe command "Migrate" cannot run\. A name is made of [^.]+\.\z/');
+        $registry->find('Migrate');
+    }
+
     public function testNamesThatAreRegisteredTwiceAreSorted(): void
     {
         $table    = ['seed' => 'Acme\Seed', 'migrate' => 'Acme\Migrate'];
