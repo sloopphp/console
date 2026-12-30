@@ -138,15 +138,23 @@ final class CommandRegistryTest extends TestCase
         $registry->find('migrate');
     }
 
+    public function testNamesThatAreRegisteredTwiceAreSorted(): void
+    {
+        $table    = ['seed' => 'Acme\Seed', 'migrate' => 'Acme\Migrate'];
+        $registry = $this->registry(['sloop' => ['jib' => $table]], $table);
+
+        self::assertSame(['migrate', 'seed'], array_column($registry->broken(), 'name'));
+    }
+
     public function testNameWhoseOtherEntryIsBrokenDoesNotRunEither(): void
     {
         $registry = $this->registry(['sloop' => ['jib' => ['migrate' => 5]]], ['migrate' => 'App\Migrate']);
 
         self::assertSame([], $registry->commands());
-        self::assertSame(['migrate'], array_column($registry->broken(), 'name'));
+        self::assertSame(['acme/tools', 'acme/tools and the jib file'], array_column($registry->broken(), 'source'));
 
         $this->expectException(DeclarationException::class);
-        $this->expectExceptionMessageIsOrContains('The command "migrate" cannot run. Its class must be a string, got int.');
+        $this->expectExceptionMessageIsOrContains('The command "migrate" cannot run. Its class must be a string, got int. It is registered more than once: by acme/tools and by the jib file. Register one of the classes under another name in the jib file.');
         $registry->find('migrate');
     }
 

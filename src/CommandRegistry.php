@@ -24,11 +24,18 @@ final class CommandRegistry
     private const string NAME = '/\A[a-z][a-z0-9]*(?:[-:][a-z0-9]+)*\z/';
 
     /**
-     * Commands under each name. More than one is a conflict.
+     * Commands under each name.
      *
      * @var array<string, non-empty-list<RegisteredCommand>>
      */
     private array $commands = [];
+
+    /**
+     * Packages and files that register each name, whatever they register.
+     *
+     * @var array<string, non-empty-list<string>>
+     */
+    private array $sources = [];
 
     /**
      * Entries that name no command.
@@ -55,6 +62,7 @@ final class CommandRegistry
         }
         $this->addTable('the ' . $tool . ' file', $commands);
         ksort($this->commands, SORT_STRING);
+        ksort($this->sources, SORT_STRING);
     }
 
     /**
@@ -67,10 +75,14 @@ final class CommandRegistry
      */
     public function find(string $name): RegisteredCommand
     {
+        $reasons = [];
         foreach ($this->broken() as $broken) {
             if ($broken->name === $name) {
-                throw new DeclarationException('The command "' . $name . '" cannot run. ' . $broken->reason);
+                $reasons[] = $broken->reason;
             }
+        }
+        if ($reasons !== []) {
+            throw new DeclarationException('The command "' . $name . '" cannot run. ' . implode(' ', $reasons));
         }
 
         // One that is registered more than once is among the broken ones.
@@ -108,9 +120,8 @@ final class CommandRegistry
     public function broken(): array
     {
         $broken = $this->broken;
-        foreach ($this->commands as $name => $found) {
-            if (\count($found) > 1) {
-                $sources  = array_column($found, 'source');
+        foreach ($this->sources as $name => $sources) {
+            if (\count($sources) > 1) {
                 $broken[] = new BrokenRegistration($name, implode(' and ', $sources), 'It is registered more than once: by ' . implode(' and by ', $sources) . '. Register one of the classes under another name in the ' . $this->tool . ' file.');
             }
         }
@@ -184,7 +195,12 @@ final class CommandRegistry
             $name = (string) $name;
             if (preg_match(self::NAME, $name) !== 1) {
                 $this->broken[] = new BrokenRegistration($name, $source, 'A name is made of lower-case letters, digits, "-" and ":", and starts with a letter.');
-            } elseif (!\is_string($class)) {
+
+                continue;
+            }
+
+            $this->sources[$name][] = $source;
+            if (!\is_string($class)) {
                 $this->broken[] = new BrokenRegistration($name, $source, 'Its class must be a string, got ' . get_debug_type($class) . '.');
             } else {
                 $this->commands[$name][] = new RegisteredCommand($name, $class, $source);
