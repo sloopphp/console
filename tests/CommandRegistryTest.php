@@ -138,6 +138,18 @@ final class CommandRegistryTest extends TestCase
         $registry->find('migrate');
     }
 
+    public function testNameWhoseOtherEntryIsBrokenDoesNotRunEither(): void
+    {
+        $registry = $this->registry(['sloop' => ['jib' => ['migrate' => 5]]], ['migrate' => 'App\Migrate']);
+
+        self::assertSame([], $registry->commands());
+        self::assertSame(['migrate'], array_column($registry->broken(), 'name'));
+
+        $this->expectException(DeclarationException::class);
+        $this->expectExceptionMessageIsOrContains('The command "migrate" cannot run. Its class must be a string, got int.');
+        $registry->find('migrate');
+    }
+
     public function testNameOfAConflictIsSuggested(): void
     {
         $registry = $this->registry(['sloop' => ['jib' => ['migrate' => 'Acme\Migrate']]], ['migrate' => 'App\Migrate']);

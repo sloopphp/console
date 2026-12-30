@@ -67,15 +67,16 @@ final class CommandRegistry
      */
     public function find(string $name): RegisteredCommand
     {
-        $found = $this->commands[$name] ?? null;
-        if ($found !== null && \count($found) === 1) {
-            return $found[0];
-        }
-
         foreach ($this->broken() as $broken) {
             if ($broken->name === $name) {
                 throw new DeclarationException('The command "' . $name . '" cannot run. ' . $broken->reason);
             }
+        }
+
+        // One that is registered more than once is among the broken ones.
+        $found = $this->commands[$name] ?? null;
+        if ($found !== null) {
+            return $found[0];
         }
 
         throw new UsageException('There is no command "' . $name . '".' . Suggestion::sentence($name, array_keys($this->commands)));
@@ -88,9 +89,10 @@ final class CommandRegistry
      */
     public function commands(): array
     {
+        $broken   = array_flip(array_filter(array_column($this->broken(), 'name'), is_string(...)));
         $commands = [];
-        foreach ($this->commands as $found) {
-            if (\count($found) === 1) {
+        foreach ($this->commands as $name => $found) {
+            if (!isset($broken[$name])) {
                 $commands[] = $found[0];
             }
         }
