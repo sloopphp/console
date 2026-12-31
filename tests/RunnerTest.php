@@ -58,8 +58,6 @@ final class RunnerTest extends TestCase
 
     protected function setUp(): void
     {
-        Shutdown::$error     = null;
-        Shutdown::$stuck     = null;
         $this->displayErrors = (string) \ini_get('display_errors');
         ini_set('display_errors', '1');
         $this->installed = tempnam(sys_get_temp_dir(), 'console-');
@@ -68,6 +66,9 @@ final class RunnerTest extends TestCase
 
     protected function tearDown(): void
     {
+        // Other test classes call Runner too, and it would see what a test left here.
+        Shutdown::$error = null;
+        Shutdown::$stuck = null;
         unlink($this->installed);
         ini_set('display_errors', $this->displayErrors);
     }

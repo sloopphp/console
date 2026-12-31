@@ -36,7 +36,7 @@ Put a file with the name of the tool, here `jib`, in the root of the application
 
 declare(strict_types=1);
 
-use App\Command\MakeController;
+use App\Command\ExportUsers;
 use Psr\Container\ContainerInterface;
 use Sloop\Console\Console;
 
@@ -46,7 +46,7 @@ exit(new Console(
     'jib',
     __DIR__,
     static fn (): ContainerInterface => require __DIR__ . '/bootstrap/container.php',
-    ['make:controller' => MakeController::class],
+    ['export:users' => ExportUsers::class],
 )->run($argv));
 ```
 
@@ -60,18 +60,17 @@ use Sloop\Console\Option;
 use Sloop\Console\Project;
 use Sloop\Terminal\Output;
 
-#[Command('Create a controller')]
-final class MakeController
+#[Command('Write the users to a file')]
+final class ExportUsers
 {
     public function run(
         Output $out,
         Project $project,
-        #[Argument('Name of the class')]
-        string $name,
+        #[Argument('Path of the file, from the root of the application')]
+        string $path,
         #[Option('force', 'Overwrite the file')]
         bool $force = false,
     ): CommandResult {
-        $path = 'app/Controllers/' . $name . '.php';
         if (!$force && file_exists($project->basePath . '/' . $path)) {
             return CommandResult::error('The file already exists.', ['path' => $path]);
         }
@@ -84,13 +83,45 @@ final class MakeController
 ```
 
 ```console
-$ php jib make:controller User --force
-Created: app/Controllers/User.php
-$ php jib make:controller User --json 2>/dev/null
-{"error":{"message":"The file already exists.","errors":{"path":"app\/Controllers\/User.php"}}}
+$ php jib export:users var/users.csv --force
+Created: var/users.csv
+$ php jib export:users var/users.csv --json 2>/dev/null
+{"error":{"message":"The file already exists.","errors":{"path":"var\/users.csv"}}}
 ```
 
-`php jib` lists the commands. `php jib make:controller --help` shows how to use one.
+`php jib` lists the commands. `php jib export:users --help` shows how to use one.
+
+### Commands that come with this package
+
+They create a class in an application of [sloopphp/framework](https://github.com/sloopphp/framework):
+
+| Command | File |
+|---|---|
+| `make:controller User` | `src/Controllers/UserController.php`, with the methods that `Router::resource()` registers. Each one throws until you write it |
+| `make:service User` | `src/Services/UserService.php`, an empty class |
+| `make:model Item id:int order_id:int note:string:null` | `src/Models/Item.php`, a class for the rows of a query |
+
+- `Admin/User` creates the class in a directory below. `UserController` and `UserService` are fine as names too.
+- The namespace is the one that `autoload.psr-4` in your `composer.json` gives to `src/`.
+- A file that is already there is never changed.
+- With `--json`, the data is `{"files": […]}`, with the path from the root of the application.
+
+A column of a model is `name:type`, or `name:type:null` if it can be `null`. The name is in snake_case or camelCase. The type is `int`, `float`, `string`, `bool`, `DateTimeImmutable` or `Number` (`BcMath\Number`). Choose the one that the `CastMode` of the connection gives: by default, dates and decimals are a `string`, and a flag is an `int`. `Result::toObjects()` matches a column with the parameter of the same name, so a column with an underscore keeps its name there and has a property in camelCase:
+
+```php
+final readonly class Item
+{
+    public int $orderId;
+
+    public function __construct(
+        public int $id,
+        int $order_id,
+        public ?string $note,
+    ) {
+        $this->orderId = $order_id;
+    }
+}
+```
 
 ### Arguments and options
 
