@@ -40,7 +40,7 @@ final class SourceNamespace
         foreach (self::prefixes($basePath . \DIRECTORY_SEPARATOR . 'composer.json') as $prefix => $directories) {
             foreach (\is_array($directories) ? $directories : [$directories] as $directory) {
                 if (\is_string($directory) && preg_match('~\A(?:\./)*' . self::DIRECTORY . '/*\z~', $directory) === 1) {
-                    $found[$prefix] = rtrim((string) $prefix, '\\');
+                    $found[$prefix] = self::withoutSeparator((string) $prefix);
                 }
             }
         }
@@ -57,6 +57,19 @@ final class SourceNamespace
         }
 
         return $namespace;
+    }
+
+    /**
+     * Take the backslash that ends a prefix away.
+     *
+     * Only one: a second one is a mistake, which the form of a namespace then shows.
+     *
+     * @param  string $prefix Key of autoload.psr-4
+     * @return string
+     */
+    private static function withoutSeparator(string $prefix): string
+    {
+        return str_ends_with($prefix, '\\') ? substr($prefix, 0, -1) : $prefix;
     }
 
     /**

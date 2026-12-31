@@ -360,6 +360,7 @@ final class MakeCommandsTest extends TestCase
         yield 'no autoload' => ['{}', self::NO_NAMESPACE];
         yield 'code' => ['{"autoload":{"psr-4":{"App; exit; //\\\\":"src/"}}}', '"App; exit; //" in autoload.psr-4 of composer.json is not the name of a namespace.'];
         yield 'empty word' => ['{"autoload":{"psr-4":{"App\\\\\\\\Shop\\\\":"src/"}}}', 'is not the name of a namespace.'];
+        yield 'empty word at the end' => ['{"autoload":{"psr-4":{"App\\\\\\\\":"src/"}}}', '"App\\" in autoload.psr-4 of composer.json is not the name of a namespace.'];
         yield 'digit first' => ['{"autoload":{"psr-4":{"App\\\\1Shop\\\\":"src/"}}}', 'is not the name of a namespace.'];
         yield 'line feed at the end' => ['{"autoload":{"psr-4":{"App\\n":"src/"}}}', 'is not the name of a namespace.'];
         yield 'not an object' => ['1', self::NO_NAMESPACE];
