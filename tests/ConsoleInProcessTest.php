@@ -35,12 +35,12 @@ final class ConsoleInProcessTest extends TestCase
         $this->displayErrors   = (string) \ini_get('display_errors');
         $this->ignoreArguments = (string) \ini_get('zend.exception_ignore_args');
         ini_set('zend.exception_ignore_args', '0');
-        Shutdown::$registered = [];
-        Shutdown::$error      = null;
     }
 
     protected function tearDown(): void
     {
+        Shutdown::$registered = [];
+        Shutdown::$error      = null;
         ini_set('display_errors', $this->displayErrors);
         ini_set('zend.exception_ignore_args', $this->ignoreArguments);
     }
