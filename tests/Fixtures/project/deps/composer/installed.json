@@ -1,0 +1,27 @@
+{
+    "packages": [
+        {
+            "name": "acme/tools",
+            "extra": {
+                "sloop": {
+                    "jib": {
+                        "acme:mismatch": "Acme\\Mismatch",
+                        "acme:misbehave": "Acme\\Misbehave",
+                        "acme:needs": "Acme\\NeedsApplication",
+                        "acme:chatter": "Acme\\NoisyStart",
+                        "acme:twice": "Acme\\Misbehave"
+                    },
+                    "loudshop": {
+                        "acme:chatter": "Acme\\NoisyStart"
+                    },
+                    "workshop": {
+                        "acme:chatter": "Acme\\NoisyStart"
+                    },
+                    "shipyard": {
+                        "acme:misbehave": "Acme\\Misbehave"
+                    }
+                }
+            }
+        }
+    ]
+}
