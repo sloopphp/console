@@ -199,7 +199,9 @@ final class CommandRegistryTest extends TestCase
      */
     public static function unreadableFiles(): iterable
     {
-        yield 'broken JSON' => ['{', 'Cannot read {file} as JSON: Syntax error. Run "composer install".'];
+        // PHP 8.6 adds the place of the error.
+        json_decode('{');
+        yield 'broken JSON' => ['{', 'Cannot read {file} as JSON: ' . json_last_error_msg() . '. Run "composer install".'];
         yield 'text' => ['"x"', 'There is no list of packages in {file}. Composer 2 writes one.'];
         yield 'list of Composer 1' => ['[]', 'There is no list of packages in {file}. Composer 2 writes one.'];
         yield 'packages of another type' => ['{"packages":1}', 'There is no list of packages in {file}. Composer 2 writes one.'];
