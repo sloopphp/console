@@ -44,6 +44,12 @@ final class MakeCommandsTest extends TestCase
 
     private string $installed;
 
+    public static function setUpBeforeClass(): void
+    {
+        // PHP keeps the function that a line of Runner called first, so RunnerTest needs these to be there from the start.
+        require_once __DIR__ . '/Fixtures/shutdown_functions.php';
+    }
+
     protected function setUp(): void
     {
         $this->directory = sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'console-make-' . bin2hex(random_bytes(8));
