@@ -51,7 +51,7 @@ final readonly class ModelColumn
     public static function parse(string $text): self
     {
         if (preg_match('/\A([a-z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+):([A-Za-z]+)(:null)?\z/', $text, $parts) !== 1) {
-            throw new RefusedException('A column is written as name:type, or name:type:null if it can be null, such as order_id:int, got "' . $text . '".');
+            throw new RefusedException('A column is written as name:type, or name:type:null if it can be null, with a name in snake_case or camelCase, such as order_id:int, got "' . $text . '".');
         }
         [, $name, $type] = $parts;
         if (!\array_key_exists($type, self::TYPES)) {

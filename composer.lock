@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "90ffd1d24380c346b6d44401397df317",
+    "content-hash": "7bdcb8cb9bc0fec7dea6869e3efaa22f",
     "packages": [
         {
             "name": "psr/container",
@@ -64,7 +64,7 @@
             "version": "dev-main",
             "source": {
                 "type": "git",
-                "url": "https://github.com/sloopphp/terminal.git",
+                "url": "git@github.com:sloopphp/terminal.git",
                 "reference": "fecb1ddefc975d6f079cc5c793d8be3413a56e59"
             },
             "dist": {
@@ -5269,7 +5269,7 @@
             "version": "dev-main",
             "source": {
                 "type": "git",
-                "url": "https://github.com/sloopphp/framework.git",
+                "url": "git@github.com:sloopphp/framework.git",
                 "reference": "c5c8c2098a4e80dc4dcc15175a9f9c2551069c5d"
             },
             "dist": {

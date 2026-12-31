@@ -9,6 +9,8 @@ use RuntimeException;
 use Sloop\Console\CommandResult;
 use Sloop\Console\Project;
 use Sloop\Terminal\Output;
+use Sloop\Terminal\WriteException;
+use TypeError;
 
 /**
  * Creates the file of a class in the application.
@@ -43,6 +45,8 @@ final readonly class ClassFile
      * @param  Closure(string): string $body    Gives what follows the namespace, for the name of the class
      * @return CommandResult           With the path of the file, from the root of the application, as "files", or an error if the class cannot be created
      * @throws RuntimeException        If the file cannot be written, or PHP cannot be started to check it
+     * @throws TypeError               If the output has been closed. The file is there then
+     * @throws WriteException          If the output does not take the path. The file is there then
      */
     public function create(Output $out, Project $project, string $name, Closure $body): CommandResult
     {

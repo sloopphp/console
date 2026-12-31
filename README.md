@@ -106,7 +106,7 @@ They create a class in an application of [sloopphp/framework](https://github.com
 - A file that is already there is never changed.
 - With `--json`, the data is `{"files": […]}`, with the path from the root of the application.
 
-A column of a model is `name:type`, or `name:type:null` if it can be `null`. The type is `int`, `float`, `string`, `bool`, `DateTimeImmutable` or `Number` (`BcMath\Number`). Choose the one that the `CastMode` of the connection gives: by default, dates and decimals are a `string`, and a flag is an `int`. `Result::toObjects()` matches a column with the parameter of the same name, so a column with an underscore keeps its name there and has a property in camelCase:
+A column of a model is `name:type`, or `name:type:null` if it can be `null`. The name is in snake_case or camelCase. The type is `int`, `float`, `string`, `bool`, `DateTimeImmutable` or `Number` (`BcMath\Number`). Choose the one that the `CastMode` of the connection gives: by default, dates and decimals are a `string`, and a flag is an `int`. `Result::toObjects()` matches a column with the parameter of the same name, so a column with an underscore keeps its name there and has a property in camelCase:
 
 ```php
 final readonly class Item

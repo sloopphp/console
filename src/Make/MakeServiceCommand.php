@@ -10,6 +10,8 @@ use Sloop\Console\Command;
 use Sloop\Console\CommandResult;
 use Sloop\Console\Project;
 use Sloop\Terminal\Output;
+use Sloop\Terminal\WriteException;
+use TypeError;
 
 /**
  * Creates an empty service: `jib make:service`.
@@ -25,6 +27,8 @@ final readonly class MakeServiceCommand
      * @param  string           $name    Name of the service, with or without "Service" at the end
      * @return CommandResult    With the path of the file, from the root of the application, as "files", or an error if the service cannot be created
      * @throws RuntimeException If the file cannot be written, or PHP cannot be started to check it
+     * @throws TypeError        If the output has been closed. The file is there then
+     * @throws WriteException   If the output does not take the path. The file is there then
      */
     public function run(
         Output $out,

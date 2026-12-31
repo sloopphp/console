@@ -1,6 +1,6 @@
 # sloopphp/console
 
-Runs commands of a command line tool. `Console` is the entry point; `Command`, `Argument`, `Option`, `Project` and `CommandResult` are the rest of the public API. Classes marked `@internal` may change at any time.
+Runs commands of a command line tool. `Console` is the entry point; `Command`, `Argument`, `Option`, `Project` and `CommandResult` are the rest of the public API, with the commands that `composer.json` registers for `jib`. Classes marked `@internal` may change at any time.
 
 ## Rules
 

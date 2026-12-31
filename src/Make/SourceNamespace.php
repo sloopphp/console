@@ -21,6 +21,13 @@ final class SourceNamespace
     public const string DIRECTORY = 'src';
 
     /**
+     * Form of a namespace, or nothing.
+     *
+     * @var string
+     */
+    private const string NAME = '~\A(?:(?:\A|\\\\)[a-z_\x80-\xff][a-z0-9_\x80-\xff]*)*\z~i';
+
+    /**
      * Find the namespace that Composer loads from src/.
      *
      * @param  string           $basePath Root of the application
@@ -44,7 +51,12 @@ final class SourceNamespace
             throw new RefusedException('More than one namespace is loaded from ' . self::DIRECTORY . '/ in composer.json: "' . implode('" and "', $found) . '". Leave one of them.');
         }
 
-        return array_first($found);
+        $namespace = array_first($found);
+        if (preg_match(self::NAME, $namespace) !== 1) {
+            throw new RefusedException('"' . $namespace . '" in autoload.psr-4 of composer.json is not the name of a namespace.');
+        }
+
+        return $namespace;
     }
 
     /**

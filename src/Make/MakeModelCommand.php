@@ -10,6 +10,8 @@ use Sloop\Console\Command;
 use Sloop\Console\CommandResult;
 use Sloop\Console\Project;
 use Sloop\Terminal\Output;
+use Sloop\Terminal\WriteException;
+use TypeError;
 
 /**
  * Creates a class for the rows of a query: `jib make:model`.
@@ -28,6 +30,8 @@ final readonly class MakeModelCommand
      * @param  list<string>     $columns Columns as name:type or name:type:null
      * @return CommandResult    With the path of the file, from the root of the application, as "files", or an error if the model cannot be created
      * @throws RuntimeException If the file cannot be written, or PHP cannot be started to check it
+     * @throws TypeError        If the output has been closed. The file is there then
+     * @throws WriteException   If the output does not take the path. The file is there then
      */
     public function run(
         Output $out,
