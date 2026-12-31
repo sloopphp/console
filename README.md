@@ -159,6 +159,7 @@ What the command writes to its `Output` goes to the error output, and so do warn
 - `exit()`, which ends with its own code and without a document
 - Shutdown functions, and destructors of objects that something else still holds, such as the data or the container. They can print and change the exit code after the document. An exception or a fatal error at the very end of PHP makes it 255, the exit code of PHP. That includes the destructor of a command that PHP has ended, because of a fatal error or because the output did not take what `run()` printed with `echo`
 - `ignore_user_abort`. If it is on, PHP does not tell when the output does not take what is printed with `echo`, and the exit code can be 0
+- An output that is not open for writing, on Windows. PHP does not always tell that it does not take what is printed with `echo`, and the exit code can be 0
 - `zend.enable_gc`. If it is off, PHP destroys a command that refers to itself, such as with a closure that it keeps, only at its very end
 
 PHP itself can write to the output in two cases:

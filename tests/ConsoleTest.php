@@ -263,6 +263,9 @@ final class ConsoleTest extends TestCase
     #[TestWith(['open'])]
     public function testOutputThatDoesNotTakeWhatIsPrintedIsAFailureWithAReason(string $how): void
     {
+        if (PHP_OS_FAMILY === 'Windows' && $how === 'echo') {
+            self::markTestSkipped('PHP on Windows does not tell when an output that is only open for reading refuses a short text.');
+        }
         $process = proc_open(
             [PHP_BINARY, __DIR__ . '/Fixtures/project/jib.php', 'acme:misbehave', $how],
             [1 => ['file', __FILE__, 'r'], 2 => ['file', $errors = tempnam(sys_get_temp_dir(), 'console-'), 'w']],
